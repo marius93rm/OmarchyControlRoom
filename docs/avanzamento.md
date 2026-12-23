@@ -38,7 +38,7 @@
 - [x] Dieci orologi con fusi IANA e ora/data locali.
 - [x] Meteo, copertura nuvolosa, alba e tramonto per le dieci città tramite una richiesta Open-Meteo ogni 15 minuti.
 - [x] Prezzi EUR, variazioni 24h e sparkline crypto Binance.
-- [x] Prezzi/variazioni/sparkline AAPL, MSFT e TSLA via Twelve Data; serve la chiave privata nella configurazione locale.
+- [x] Prezzi/variazioni/sparkline AAPL, MSFT e TSLA via Twelve Data; chiave del piano gratuito configurata fuori dal repository e quote, candele e cambio USD/EUR verificati.
 - [x] Stato apertura Nasdaq, quando il provider restituisce il campo `is_market_open`.
 
 ## 10–11. Consegna e verifica

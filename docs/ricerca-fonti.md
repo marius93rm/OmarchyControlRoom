@@ -53,12 +53,12 @@ Verifiche raccolte il 23 dicembre 2026. Le fonti esterne possono cambiare condiz
 ## Mercati
 
 - **Crypto:** l'endpoint pubblico Binance `data-api.binance.vision` fornisce ticker 24h e candele orarie per BTC/EUR, ETH/EUR, LTC/EUR e SOL/EUR. L'app aggiorna dati e sparkline ogni 15 minuti senza chiave.
-- **Azioni:** Twelve Data Basic offre dati real-time USA per uso personale/interno, richiede una chiave e pubblica limiti di 8 crediti/minuto e 800 al giorno. Il codice legge quote/candele per AAPL, MSFT e TSLA e converte i prezzi con USD/EUR. La chiave va inserita privatamente in `markets.twelveDataApiKey` nel file `~/.config/omarchy-control-room/sources.json`; senza chiave i valori restano vuoti. Le quote vengono richieste a intervalli di 15 minuti, insieme alle candele, entro il limite pubblicato se il piano resta invariato.
+- **Azioni:** Twelve Data Basic è gratuito, richiede una chiave e dichiara 8 crediti/minuto e 800 al giorno. Il codice legge quote/candele per AAPL, MSFT e TSLA e converte i prezzi con USD/EUR. La chiave è configurata in `markets.twelveDataApiKey` nel file locale `~/.config/omarchy-control-room/sources.json` con permessi `0600`, mai nel repository. Quote, candele e cambio sono stati verificati con la chiave fornita. Le richieste automatiche sono 7 ogni 15 minuti, entro il limite pubblicato se il piano resta invariato.
 - **Seduta:** AAPL, MSFT e TSLA sono titoli Nasdaq. Il calendario Nasdaq pubblica orari e chiusure/chiusure anticipate; la UI indicherà stato e sessione con timezone America/New_York.
 
 ## Credenziali e dati mancanti
 
-- Da raccogliere privatamente nella configurazione locale: chiave Twelve Data e username/password Navidrome (oppure API key quando supportata dal server).
+- Da aggiungere privatamente nella configurazione locale: username/password Navidrome (oppure API key quando supportata dal server).
 - Da Marius: URL del repository GitHub con la lista webcam.
 - Da scegliere successivamente: RSS definitivi.
 - Le credenziali saranno fuori da Git e archiviate in una cartella di configurazione utente protetta. Gli errori delle singole fonti non bloccheranno gli altri pannelli.
