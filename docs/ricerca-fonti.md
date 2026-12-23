@@ -39,11 +39,11 @@ Verifiche raccolte il 23 dicembre 2026. Le fonti esterne possono cambiare condiz
 ## News e TV
 
 - RSS di prova scelti per la preview: BBC World e Al Jazeera; l'elenco finale resta configurabile e verrà deciso più avanti. Le immagini saranno lette da `media:thumbnail`, enclosure o immagine nel feed; altrimenti il riquadro usa un placeholder.
-- **Digi24:** pagina LIVE ufficiale presente e raggiungibile dal browser locale in Romania. La pagina mostrava un player senza durata e un consenso cookie ancora aperto: il video non è stato avviato perché scegliere per l'utente il trattamento cookie sarebbe una decisione esplicita. Il player incorporato va quindi verificato dopo l'interazione dell'utente.
-- **Rai News 24:** RaiPlay pubblica la pagina ufficiale della diretta; la disponibilità geografica dalla Romania e il playback integrato non sono ancora confermati.
-- **BBC News:** la BBC documenta la diretta BBC.com per Stati Uniti e Australia; iPlayer è limitato al Regno Unito. Esiste una diretta sul canale YouTube ufficiale, ma va verificata in Romania e Qt WebEngine prima di dichiararla funzionante.
-- **Euronews:** il sito ufficiale espone un player live incorporato via Dailymotion. La pagina è raggiungibile, ma mostra un dialogo cookie; la riproduzione in-app resta da provare dopo la scelta dell'utente.
-- Implementazione: il riquadro unico ora carica le pagine ufficiali, silenzia audio all'avvio, abilita il controllo volume e rende evidenti le azioni cookie/play. Le webcam configurabili passano allo stesso riquadro; HLS usa hls.js 1.7.5 con licenza Apache 2.0. Nessun flusso protetto viene estratto. La riproduzione e i vincoli geografici vanno ancora verificati con un'interazione reale.
+- **Digi24:** la pagina LIVE ufficiale è raggiungibile in Romania. Il canale YouTube ufficiale pubblica notiziari e dirette di programmi, non una diretta lineare continua; perciò l'app mantiene il live del sito Digi24.
+- **Rai News 24:** RaiPlay offre la diretta ufficiale. Il canale YouTube Rai News pubblica video e appuntamenti, ma non una diretta lineare continua; l'app mantiene RaiPlay.
+- **BBC News:** il canale ufficiale YouTube propone una diretta 24/7. La BBC annuncia disponibilità in Stati Uniti e Regno Unito, oltre ai precedenti lanci in Australia, Kenya, Nigeria e Polonia; la disponibilità effettiva in Romania va ancora provata. L'app usa la pagina live ufficiale YouTube.
+- **Euronews:** il canale ufficiale invita a guardare la propria diretta su YouTube; l'app ora usa `https://www.youtube.com/c/euronews/live` invece del player del sito, mantenendo una fonte ufficiale e riducendo il peso della pagina editoriale.
+- Implementazione: il riquadro usa fonti ufficiali: Digi24, RaiPlay e le dirette YouTube di BBC News ed Euronews. L'audio parte silenziato; sono disponibili apertura nel browser e riprova dopo un errore di caricamento. In base alla preferenza di Marius, il player seleziona il comando per accettare solo i cookie necessari quando il sito lo espone con un'etichetta riconosciuta. Se il banner usa un testo diverso, resta cliccabile nel riquadro. Le webcam configurabili passano allo stesso player; HLS usa hls.js 1.7.5 con licenza Apache 2.0. Nessun flusso protetto viene estratto. Playback e geoblocchi restano da confermare nell'uso reale.
 
 ## Orologi
 
@@ -53,15 +53,15 @@ Verifiche raccolte il 23 dicembre 2026. Le fonti esterne possono cambiare condiz
 ## Mercati
 
 - **Crypto:** l'endpoint pubblico Binance `data-api.binance.vision` fornisce ticker 24h e candele orarie per BTC/EUR, ETH/EUR, LTC/EUR e SOL/EUR. L'app aggiorna dati e sparkline ogni 15 minuti senza chiave.
-- **Azioni:** Twelve Data Basic è gratuito, richiede una chiave e dichiara 8 crediti/minuto e 800 al giorno. Il codice legge quote/candele per AAPL, MSFT e TSLA e converte i prezzi con USD/EUR. La chiave è configurata in `markets.twelveDataApiKey` nel file locale `~/.config/omarchy-control-room/sources.json` con permessi `0600`, mai nel repository. Quote, candele e cambio sono stati verificati con la chiave fornita. Le richieste automatiche sono 7 ogni 15 minuti, entro il limite pubblicato se il piano resta invariato.
+- **Azioni:** Twelve Data Basic è gratuito, richiede una chiave e dichiara 8 crediti/minuto e 800 al giorno. Il codice legge quote/candele per AAPL, MSFT e TSLA e converte i prezzi con USD/EUR. La chiave è configurata in `markets.twelveDataApiKey` nel file locale `~/.config/omarchy-control-room/sources.json` con permessi `0600`, mai nel repository. Quote, candele e cambio sono stati verificati in precedenza con la chiave fornita. Le richieste automatiche sono 7 ogni 15 minuti, entro il limite pubblicato se il piano resta invariato. I timestamp Unix della fonte vengono convertiti nell'ora locale; l'interfaccia distingue l'orario delle quote dal cambio e marca prezzi, cambio o grafici conservati da un ciclo precedente.
 - **Seduta:** AAPL, MSFT e TSLA sono titoli Nasdaq. Il calendario Nasdaq pubblica orari e chiusure/chiusure anticipate; la UI indicherà stato e sessione con timezone America/New_York.
 
 ## Credenziali e dati mancanti
 
-- Da aggiungere privatamente nella configurazione locale: username/password Navidrome (oppure API key quando supportata dal server).
+- [x] Username e password Navidrome configurati in `~/.config/omarchy-control-room/sources.json` e verificati con `getNowPlaying`; il file resta privato con permessi `0600`.
 - Da Marius: URL del repository GitHub con la lista webcam.
 - Da scegliere successivamente: RSS definitivi.
-- Le credenziali saranno fuori da Git e archiviate in una cartella di configurazione utente protetta. Gli errori delle singole fonti non bloccheranno gli altri pannelli.
+- Le credenziali restano fuori da Git, nella cartella di configurazione utente protetta. Gli errori delle singole fonti non bloccano gli altri pannelli.
 
 ## Riferimenti
 
@@ -73,5 +73,7 @@ Verifiche raccolte il 23 dicembre 2026. Le fonti esterne possono cambiare condiz
 - [Twelve Data pricing](https://twelvedata.com/pricing) e [documentazione API](https://twelvedata.com/docs/introduction/libraries)
 - [Binance Spot REST docs](https://developers.binance.com/en/docs/products/spot/rest-api) e [ticker/candles](https://developers.binance.com/en/docs/products/spot/rest-api/market-data-endpoints)
 - [Nasdaq calendar](https://www.nasdaq.com/market-activity/stock-market-holiday-schedule)
-- [Digi24 LIVE](https://www.digi24.ro/live/digi24), [Rai News 24](https://www.raiplay.it/dirette/rainews24), [BBC News live help](https://help.bbc.com/hc/en-us/articles/42343579768851-Can-I-watch-the-BBC-News-channel-online-via-BBC-com-and-or-BBC-app), [Euronews Live](https://www.euronews.com/live)
+- [Digi24 LIVE](https://www.digi24.ro/live/digi24), [Digi24 YouTube](https://www.youtube.com/channel/UCbvKamSrJkwT6ed2BMMZXwg), [Rai News 24](https://www.raiplay.it/dirette/rainews24), [Rai News YouTube](https://www.youtube.com/channel/UCxqR9g_1XlnfrqwHK9viwCw), [BBC News YouTube live](https://www.youtube.com/@BBCNews/live), [YouTube announcement on BBC live](https://blog.youtube/news-and-events/bbc-news-live-youtube-launch/), [Euronews YouTube live](https://www.youtube.com/c/euronews/live)
+- Ispirazione Qt/WebEngine: [QWebengineYtPlayer](https://github.com/keshavbhatt/QWebengineYtPlayer) integra il player iframe ufficiale e segnala che alcuni embed possono essere rifiutati da una pagina locale; il progetto mantiene quindi le pagine live ufficiali nel WebEngine e conserva il User-Agent browser predefinito.
+- Ispirazione per il recupero: [live-stream-aggregator](https://github.com/tejasvi-mehra/live-stream-aggregator) usa embed ufficiali YouTube, stato indisponibile e retry/failover per le fonti. Qui sono state aggiunte riprova e apertura esterna; il failover automatico resta disattivato perché Digi24/RaiPlay/YouTube hanno pagine e consensi distinti.
 - [hls.js releases](https://github.com/video-dev/hls.js/releases) (versione fissata 1.7.5)

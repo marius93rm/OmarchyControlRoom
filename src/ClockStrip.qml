@@ -8,6 +8,8 @@ PanelFrame {
     status: backend.previewMode ? qsTr("METEO DEMO") : backend.weatherStatus
     statusColor: backend.previewMode ? theme.accent : backend.weatherStatus.startsWith(qsTr("Meteo aggiornato")) ? theme.colors.green : theme.colors.yellow
     compact: true
+    LayoutMirroring.enabled: false
+    LayoutMirroring.childrenInherit: false
 
     RowLayout {
         Layout.fillWidth: true
@@ -40,7 +42,14 @@ PanelFrame {
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        Label { text: modelData.weatherAvailable ? modelData.cloudCover + "%" : "◌"; color: theme.accent; font.pixelSize: Math.round(10 * theme.textSize / 10); font.family: "monospace" }
+                        Label {
+                            text: modelData.weatherAvailable
+                                ? modelData.cloudCover >= 0 ? modelData.cloudCover + "%" : "—"
+                                : "◌"
+                            color: modelData.weatherAvailable && modelData.cloudCover < 0 ? theme.colors.muted : theme.accent
+                            font.pixelSize: Math.round(10 * theme.textSize / 10)
+                            font.family: "monospace"
+                        }
                     }
                     Label {
                         Layout.fillWidth: true

@@ -70,9 +70,22 @@ ApplicationWindow {
     }
 
     function marketTooltip(item) {
-        let text = item.updatedAt ? qsTr("Ultimo dato: %1").arg(item.updatedAt) : backend.stockStatus
-        if (!item.crypto && item.marketOpenAvailable)
-            text += item.marketOpen ? qsTr(" · Nasdaq aperto") : qsTr(" · Nasdaq chiuso")
+        let text = item.updatedAt ? qsTr("Ultimo dato: %1").arg(item.updatedAt)
+            : item.available ? qsTr("Orario sorgente non disponibile")
+            : item.crypto ? backend.marketStatus : backend.stockStatus
+        if (item.priceStale)
+            text += " · " + qsTr("Prezzo non aggiornato")
+        if (item.fxStale && !item.crypto)
+            text += " · " + (item.fxAvailable ? qsTr("Cambio USD/EUR non aggiornato") : qsTr("Cambio USD/EUR non disponibile"))
+        if (item.sparklineStale)
+            text += " · " + qsTr("Grafico basato su dati precedenti")
+        if (!item.crypto) {
+            text += " · " + qsTr("Conversione USD/EUR")
+            if (item.fxUpdatedAt)
+                text += " · " + qsTr("Cambio USD/EUR: %1").arg(item.fxUpdatedAt)
+            if (item.marketOpenAvailable)
+                text += item.marketOpen ? qsTr(" · Nasdaq aperto") : qsTr(" · Nasdaq chiuso")
+        }
         return text
     }
 
@@ -161,22 +174,12 @@ ApplicationWindow {
                         id: newsPanel
                         title: qsTr("NOTIZIE RSS")
                         status: backend.previewMode ? qsTr("RSS · FEED DI PROVA") : backend.newsStatus
-                        statusColor: backend.previewMode ? theme.colors.yellow : backend.newsStatus.startsWith(qsTr("RSS aggiornati")) ? theme.colors.green : theme.colors.yellow
+                        statusColor: backend.previewMode ? theme.colors.yellow
+                            : backend.newsStatus.startsWith(qsTr("RSS aggiornati")) ? theme.colors.green
+                            : backend.newsStatus.startsWith(qsTr("RSS non disponibile")) ? theme.colors.red : theme.colors.yellow
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 7
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Rectangle {
-                                Layout.preferredWidth: 4
-                                Layout.preferredHeight: 4
-                                radius: 2
-                                color: theme.colors.green
-                            }
-                            Label { text: backend.previewMode ? qsTr("ANTEPRIMA DELLA LISTA VERTICALE") : backend.newsStatus; color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10); elide: Text.ElideRight }
-                        }
 
                         ListView {
                             id: newsList
@@ -204,14 +207,20 @@ ApplicationWindow {
                                         radius: Math.min(theme.radius, 6)
                                         color: theme.colors.selection
                                         clip: true
-                                        visible: !newsImage.visible
-                                        Label { anchors.centerIn: parent; text: qsTr("IMG"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10); font.bold: true }
+                                        visible: newsImage.status !== Image.Ready
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: newsImage.status === Image.Loading ? "…" : qsTr("IMG")
+                                            color: theme.colors.muted
+                                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                                            font.bold: true
+                                        }
                                     }
                                     Image {
                                         id: newsImage
                                         Layout.preferredWidth: 78
                                         Layout.fillHeight: true
-                                        visible: modelData.imageUrl && modelData.imageUrl.length > 0 && status !== Image.Error
+                                        visible: status === Image.Ready
                                         source: modelData.imageUrl || ""
                                         asynchronous: true
                                         cache: true
@@ -227,7 +236,7 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                             Label { text: modelData.source; color: theme.accent; font.pixelSize: Math.round(9 * theme.textSize / 10); font.weight: Font.Bold; elide: Text.ElideRight }
                                             Item { Layout.fillWidth: true }
-                                            Label { text: modelData.time; color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10); font.family: "monospace" }
+                                            Label { text: modelData.time || qsTr("Data N/D"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10); font.family: "monospace" }
                                         }
                                         Label {
                                             Layout.fillWidth: true
@@ -242,10 +251,12 @@ ApplicationWindow {
                                     }
                                 }
                                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.colors.selection; opacity: 0.55 }
-                                MouseArea {
-                                    anchors.fill: parent
+                                HoverHandler {
                                     cursorShape: modelData.link ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: if (modelData.link) backend.openArticle(modelData.link)
+                                }
+                                TapHandler {
+                                    acceptedButtons: Qt.LeftButton
+                                    onTapped: if (modelData.link) backend.openArticle(modelData.link)
                                 }
                             }
                         }
@@ -267,7 +278,7 @@ ApplicationWindow {
                         id: tvPanel
                         title: qsTr("LIVE NEWS TV")
                         status: tvPlayer.status
-                        statusColor: tvPlayer.pageFailed ? theme.colors.red : tvPlayer.webcamActive ? theme.accent : tvPlayer.pageLoading ? theme.colors.yellow : backend.previewMode ? theme.colors.yellow : theme.colors.green
+                        statusColor: tvPlayer.pageFailed ? theme.colors.red : tvPlayer.webcamActive ? theme.accent : theme.colors.yellow
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 4
@@ -339,6 +350,7 @@ ApplicationWindow {
                         Layout.preferredHeight: 3
 
                         Label {
+                            visible: backend.previewMode
                             text: backend.previewMode ? qsTr("Valori dimostrativi · record locale Omarchy") : backend.codexStatus
                             color: backend.codexStale && !backend.previewMode ? theme.colors.yellow : theme.colors.muted
                             font.pixelSize: Math.round(10 * theme.textSize / 10)
@@ -354,9 +366,9 @@ ApplicationWindow {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Label { Layout.fillWidth: true; text: modelData.label; color: theme.foreground; font.pixelSize: Math.round(11 * theme.textSize / 10); elide: Text.ElideRight }
-                                    Label { text: Math.round(modelData.percent) + " %"; color: theme.accent; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace"; font.bold: true }
+                                    Label { text: modelData.percent >= 0 ? Math.round(modelData.percent) + " %" : "—"; color: theme.accent; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace"; font.bold: true }
                                 }
-                                ProgressBar { Layout.fillWidth: true; value: Math.max(0, Math.min(1, modelData.percent / 100)); from: 0; to: 1; Material.accent: theme.accent; Material.roundedScale: theme.radius }
+                                ProgressBar { Layout.fillWidth: true; visible: modelData.percent >= 0; value: Math.max(0, Math.min(1, modelData.percent / 100)); from: 0; to: 1; Material.accent: theme.accent; Material.roundedScale: theme.radius }
                                 Label { text: win.formatCodexReset(modelData.resetsAt); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10) }
                             }
                         }
@@ -378,12 +390,17 @@ ApplicationWindow {
                             Label { Layout.fillWidth: true; text: qsTr("Token · oggi"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
                             Label { text: win.formatCodexCount(backend.previewMode ? 123456 : backend.codexTodayTokens); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
                         }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; text: qsTr("Sessioni · oggi"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
+                            Label { text: win.formatCodexCount(backend.previewMode ? 8 : backend.codexTodaySessions); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
+                        }
                     }
 
                     PanelFrame {
                         title: qsTr("NAVIDROME · LISTENING")
                         status: backend.previewMode ? qsTr("DEMO") : backend.navidromeHistoryStatus
-                        statusColor: backend.previewMode || backend.navidromeHistoryStatus.startsWith(qsTr("Cronologia locale aggiornata")) ? theme.colors.green : theme.colors.yellow
+                        statusColor: backend.previewMode ? theme.colors.green : backend.navidromeHistoryStale ? theme.colors.yellow : theme.colors.green
                         compact: true
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -392,16 +409,27 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             text: backend.navidromePlaybackStatus
-                            color: backend.navidromeNowPlaying.length > 0 ? theme.colors.green : theme.colors.muted
+                            color: backend.previewMode ? theme.colors.green
+                                : backend.navidromePlaybackStale ? theme.colors.yellow
+                                : backend.navidromeNowPlaying.length > 0 ? theme.colors.green : theme.colors.muted
                             font.pixelSize: Math.round(9 * theme.textSize / 10)
                             elide: Text.ElideRight
                         }
-                        Repeater {
-                            model: backend.navidromeNowPlaying.slice(0, 2)
+                        ListView {
+                            id: nowPlayingList
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(backend.navidromeNowPlaying.length, 2) * 42
+                                + Math.max(0, Math.min(backend.navidromeNowPlaying.length, 2) - 1) * 3
+                            visible: backend.navidromeNowPlaying.length > 0
+                            interactive: backend.navidromeNowPlaying.length > 2
+                            clip: true
+                            spacing: 3
+                            model: backend.navidromeNowPlaying
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: Rectangle {
                                 required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 42
+                                width: ListView.view.width
+                                height: 42
                                 radius: 5
                                 color: theme.colors.selection
                                 RowLayout {
@@ -422,7 +450,7 @@ ApplicationWindow {
                                         }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: [modelData.artist, modelData.playerName,
+                                            text: [modelData.artist, modelData.album, modelData.playerName,
                                                   modelData.minutesAgo >= 0 ? qsTr("%1 min fa").arg(modelData.minutesAgo) : ""]
                                                   .filter(function (value) { return value && value.length > 0 }).join(" · ")
                                             color: theme.colors.muted
@@ -436,8 +464,10 @@ ApplicationWindow {
                         Label {
                             visible: backend.navidromeNowPlaying.length === 0
                             Layout.fillWidth: true
-                            text: backend.previewMode ? qsTr("Nessuna riproduzione dimostrativa") : qsTr("Nessun brano segnalato dal client")
-                            color: theme.colors.muted
+                            text: backend.previewMode ? qsTr("Nessuna riproduzione dimostrativa")
+                                : backend.navidromePlaybackStale ? backend.navidromePlaybackStatus
+                                : qsTr("Nessun brano segnalato dal client")
+                            color: backend.navidromePlaybackStale && !backend.previewMode ? theme.colors.yellow : theme.colors.muted
                             font.pixelSize: Math.round(10 * theme.textSize / 10)
                         }
                         RowLayout {
@@ -481,6 +511,7 @@ ApplicationWindow {
                         }
                         Item {
                             id: activityStrip
+                            visible: backend.previewMode || backend.navidromeStats.activityAvailable === true
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             property int peak: win.navidromeActivityMax()
@@ -512,6 +543,13 @@ ApplicationWindow {
                                 Label { text: qsTr("24H"); color: theme.colors.muted; font.pixelSize: Math.round(8 * theme.textSize / 10) }
                             }
                         }
+                        Label {
+                            visible: !backend.previewMode && backend.navidromeStats.activityAvailable !== true
+                            Layout.fillWidth: true
+                            text: qsTr("Attività 24h non disponibile")
+                            color: theme.colors.muted
+                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                        }
                     }
 
                     PanelFrame {
@@ -541,7 +579,7 @@ ApplicationWindow {
                                 Layout.fillHeight: true
                                 Layout.minimumHeight: 32
                                 spacing: 8
-                                Rectangle { Layout.preferredWidth: 4; Layout.preferredHeight: 19; radius: 2; color: modelData.crypto ? theme.accent : theme.colors.green }
+                                Rectangle { Layout.preferredWidth: 4; Layout.preferredHeight: 19; radius: 2; color: modelData.stale ? theme.colors.yellow : modelData.crypto ? theme.accent : theme.colors.green }
                                 Label { Layout.preferredWidth: 42; text: modelData.id; color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.bold: true; font.family: "monospace" }
                                 Sparkline { Layout.fillWidth: true; Layout.preferredWidth: 80; color: modelData.crypto ? theme.accent : theme.colors.green; values: modelData.sparkline; preview: backend.previewMode }
                                 Label { Layout.preferredWidth: 72; text: win.formatMarketPrice(modelData.price); color: theme.foreground; font.pixelSize: Math.round(10 * theme.textSize / 10); horizontalAlignment: Text.AlignRight; font.family: "monospace" }

@@ -16,20 +16,21 @@ Item {
         ? webcamSourceType === "hls" ? "qrc:/player/hls.html?url=" + encodeURIComponent(webcamUrl) : webcamUrl
         : channelUrl(channel)
     readonly property string status: backend.previewMode ? qsTr("ANTEPRIMA")
+        : pageFailed ? (webcamActive ? qsTr("WEBCAM NON DISPONIBILE") : qsTr("PAGINA NON DISPONIBILE"))
+        : pageLoading ? (webcamActive ? qsTr("CARICAMENTO WEBCAM") : qsTr("CARICAMENTO PLAYER"))
         : webcamActive ? qsTr("WEBCAM · VIDEO ESTERNO")
-        : pageLoading ? qsTr("CARICAMENTO PLAYER")
-        : pageFailed ? qsTr("PAGINA NON DISPONIBILE")
         : qsTr("PLAYER UFFICIALE · PLAY/COOKIE POSSIBILE")
 
     function channelUrl(name) {
         if (name === "Rai News 24") return "https://www.raiplay.it/dirette/rainews24"
         if (name === "BBC News") return "https://www.youtube.com/@BBCNews/live"
-        if (name === "Euronews") return "https://www.euronews.com/live"
+        if (name === "Euronews") return "https://www.youtube.com/c/euronews/live"
         return "https://www.digi24.ro/live/digi24"
     }
 
     function showWebcam(url, name, sourceType) {
         if (!url || !url.startsWith("https://")) return
+        if (sourceType && sourceType !== "page" && sourceType !== "hls") return
         webcamUrl = url
         webcamName = name || qsTr("Webcam")
         webcamSourceType = sourceType || "page"
@@ -43,6 +44,43 @@ Item {
         webcamName = ""
         webcamSourceType = "page"
         pageFailed = false
+    }
+
+    function retry() {
+        pageFailed = false
+        pageLoading = true
+        if (!playerLoader.item) return
+        // Loader.item is declared as QObject by Qt; the loaded component is a WebEngineView.
+        // qmllint disable missing-property
+        playerLoader.item.reload()
+        // qmllint enable missing-property
+    }
+
+    function openInBrowser() {
+        backend.openArticle(webcamActive ? webcamUrl : channelUrl(channel))
+    }
+
+    function applyCookiePreference() {
+        if (webcamActive || backend.previewMode || !playerLoader.item) return
+        const script = "(() => {"
+            + "const host = location.hostname.toLowerCase();"
+            + "const allowed = ['digi24.ro','raiplay.it','youtube.com','youtube-nocookie.com','google.com','euronews.com'];"
+            + "if (!allowed.some(domain => host === domain || host.endsWith('.' + domain))) return false;"
+            + "const normalize = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/\\s+/g,' ').trim();"
+            + "const reject = new Set(['reject all','reject all cookies','reject all optional cookies','reject optional cookies','reject non-essential cookies','only necessary cookies','accept necessary cookies only','continue without accepting','decline all','refuse all','refuse all cookies','refuse optional cookies','rifiuta tutto','rifiuta tutti','rifiuta tutti i cookie','rifiuta tutti i cookie facoltativi','rifiuta i cookie opzionali','rifiuta i cookie non necessari','solo cookie necessari','solo cookie tecnici','accetta solo i cookie necessari','accetta solo cookie tecnici','continua senza accettare','refuza toate','refuza toate cookie-urile','respinge toate','respinge toate cookie-urile','doar cookie-urile necesare','doar strict necesare','numai cookie-uri necesare']);"
+            + "const findReject = () => {"
+            + "for (const button of document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]')) {"
+            + "const label = normalize(button.innerText || button.value || button.getAttribute('aria-label'));"
+            + "if (reject.has(label)) { button.click(); return true; }"
+            + "} return false; };"
+            + "if (findReject()) return true;"
+            + "const observer = new MutationObserver(() => { if (findReject()) observer.disconnect(); });"
+            + "observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });"
+            + "setTimeout(() => observer.disconnect(), 60000); return true; })()";
+        // Loader.item is declared as QObject by Qt; the loaded component is a WebEngineView.
+        // qmllint disable missing-property
+        playerLoader.item.runJavaScript(script)
+        // qmllint enable missing-property
     }
 
     function syncHlsAudio() {
@@ -89,7 +127,6 @@ Item {
                 profile: WebEngineProfile {
                     storageName: "omarchy-control-room-tv"
                     persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
-                    httpUserAgent: "OmarchyControlRoom/0.1.0 (personal desktop app)"
                 }
 
                 onLoadingChanged: function(loadRequest) {
@@ -99,6 +136,7 @@ Item {
                     } else if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                         root.pageLoading = false
                         root.syncHlsAudio()
+                        if (!root.webcamActive) root.applyCookiePreference()
                     } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
                         root.pageLoading = false
                         root.pageFailed = true
@@ -107,6 +145,12 @@ Item {
                 onRenderProcessTerminated: function(terminationStatus, exitCode) {
                     root.pageLoading = false
                     root.pageFailed = true
+                }
+                onJavaScriptConsoleMessage: function(level, message, lineNumber, sourceID) {
+                    if (root.webcamActive && String(message).startsWith("OCR_HLS_FAILED")) {
+                        root.pageLoading = false
+                        root.pageFailed = true
+                    }
                 }
             }
         }
@@ -124,7 +168,10 @@ Item {
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
                 verticalAlignment: Text.AlignVCenter
-                text: root.webcamActive ? root.webcamName : root.pageLoading ? qsTr("Caricamento della pagina ufficiale…") : qsTr("Pagina non disponibile · controlla la connessione")
+                text: root.pageFailed
+                    ? (root.webcamActive ? qsTr("Webcam non disponibile · controlla la fonte") : qsTr("Pagina non disponibile · controlla la connessione"))
+                    : root.webcamActive ? root.webcamName
+                    : root.pageLoading ? qsTr("Caricamento della pagina ufficiale…") : ""
                 color: root.pageFailed ? theme.colors.red : theme.foreground
                 font.pixelSize: Math.round(9 * theme.textSize / 10)
                 elide: Text.ElideRight
@@ -142,12 +189,64 @@ Item {
             Label {
                 anchors.fill: parent
                 anchors.leftMargin: 8
-                anchors.rightMargin: 8
+                anchors.rightMargin: 42
                 verticalAlignment: Text.AlignVCenter
-                text: qsTr("Player ufficiale · cookie o avvio potrebbero richiedere un clic")
+                text: root.webcamActive ? qsTr("Webcam · fonte configurata") : qsTr("Player ufficiale · cookie o avvio potrebbero richiedere un clic")
                 color: theme.colors.muted
                 font.pixelSize: Math.round(9 * theme.textSize / 10)
                 elide: Text.ElideRight
+            }
+            ToolButton {
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 35
+                height: 23
+                visible: !root.pageFailed
+                text: "↗"
+                font.pixelSize: Math.round(14 * theme.textSize / 10)
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Apri la diretta nel browser")
+                onClicked: root.openInBrowser()
+            }
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width - 28
+            height: 66
+            radius: 5
+            color: theme.background
+            border.color: theme.colors.red
+            visible: !backend.previewMode && root.pageFailed
+            Column {
+                anchors.fill: parent
+                anchors.margins: 7
+                spacing: 5
+                Label {
+                    width: parent.width
+                    text: qsTr("Sorgente non raggiungibile")
+                    color: theme.foreground
+                    font.pixelSize: Math.round(10 * theme.textSize / 10)
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 6
+                    Button {
+                        height: 27
+                        text: qsTr("RIPROVA")
+                        font.pixelSize: Math.round(9 * theme.textSize / 10)
+                        onClicked: root.retry()
+                    }
+                    Button {
+                        height: 27
+                        text: qsTr("APRI NEL BROWSER")
+                        font.pixelSize: Math.round(9 * theme.textSize / 10)
+                        onClicked: root.openInBrowser()
+                    }
+                }
             }
         }
 

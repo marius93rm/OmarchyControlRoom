@@ -33,26 +33,43 @@ QList<FeedSource> configuredFeeds() {
     const QString path = QDir::homePath() + QStringLiteral("/.config/omarchy-control-room/sources.json");
     QFile file(path);
     if (file.open(QIODevice::ReadOnly)) {
-        const QJsonArray feeds = QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("newsRss")).toArray();
-        QList<FeedSource> configured;
-        for (const QJsonValue &value : feeds) {
-            const QJsonObject feed = value.toObject();
-            const QString name = feed.value(QStringLiteral("name")).toString();
-            const QUrl url(feed.value(QStringLiteral("url")).toString());
-            if (!name.isEmpty() && url.isValid() && url.scheme() == QStringLiteral("https"))
-                configured.append({name, url});
+        QJsonParseError error;
+        const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
+        if (error.error == QJsonParseError::NoError && document.isObject()
+            && document.object().value(QStringLiteral("newsRss")).isArray()) {
+            const QJsonArray feeds = document.object().value(QStringLiteral("newsRss")).toArray();
+            QList<FeedSource> configured;
+            for (const QJsonValue &value : feeds) {
+                const QJsonObject feed = value.toObject();
+                const QString name = feed.value(QStringLiteral("name")).toString().trimmed();
+                const QUrl url(feed.value(QStringLiteral("url")).toString().trimmed());
+                if (!name.isEmpty() && url.isValid() && url.scheme() == QStringLiteral("https"))
+                    configured.append({name, url});
+            }
+            return configured;
         }
-        if (!configured.isEmpty()) return configured;
     }
     return {{QStringLiteral("BBC World (test)"), QUrl(QStringLiteral("https://feeds.bbci.co.uk/news/world/rss.xml"))},
             {QStringLiteral("Al Jazeera (test)"), QUrl(QStringLiteral("https://www.aljazeera.com/xml/rss/all.xml"))}};
 }
 
-QVariantList parseFeed(const QByteArray &body, const QString &source) {
+QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl &feedUrl, bool *validFeed) {
     QXmlStreamReader xml(body);
     QVariantList items;
+    bool recognizedRoot = false;
+    const auto secureResolvedUrl = [&feedUrl](const QString &candidate) {
+        if (candidate.isEmpty()) return QString();
+        const QUrl resolved = feedUrl.resolved(QUrl(candidate.trimmed()));
+        return resolved.isValid() && resolved.scheme() == QStringLiteral("https") && !resolved.host().isEmpty()
+            ? resolved.toString(QUrl::FullyEncoded) : QString();
+    };
     while (!xml.atEnd()) {
         xml.readNext();
+        if (xml.isStartElement() && !recognizedRoot) {
+            const QString root = xml.name().toString();
+            recognizedRoot = root == QStringLiteral("rss") || root == QStringLiteral("feed")
+                || root == QStringLiteral("RDF") || root == QStringLiteral("channel");
+        }
         if (!xml.isStartElement() || (xml.name() != QStringLiteral("item") && xml.name() != QStringLiteral("entry")))
             continue;
 
@@ -63,16 +80,33 @@ QVariantList parseFeed(const QByteArray &body, const QString &source) {
             if (tag == QStringLiteral("title")) title = xml.readElementText(QXmlStreamReader::IncludeChildElements).simplified();
             else if (tag == QStringLiteral("link")) {
                 const QString href = attributes.value(QStringLiteral("href")).toString();
-                link = href.isEmpty() ? xml.readElementText().trimmed() : href;
-                if (!href.isEmpty()) xml.skipCurrentElement();
+                const QString relation = attributes.value(QStringLiteral("rel")).toString();
+                if (!href.isEmpty()) {
+                    if (relation.isEmpty() || relation == QStringLiteral("alternate")) {
+                        if (link.isEmpty() || relation == QStringLiteral("alternate")) link = href;
+                    }
+                    xml.skipCurrentElement();
+                } else {
+                    const QString candidate = xml.readElementText().trimmed();
+                    if (link.isEmpty() && !candidate.isEmpty()) link = candidate;
+                }
             } else if (tag == QStringLiteral("pubDate") || tag == QStringLiteral("published") || tag == QStringLiteral("updated"))
                 published = xml.readElementText().trimmed();
-            else if ((tag == QStringLiteral("thumbnail") || tag == QStringLiteral("content") || tag == QStringLiteral("enclosure")) && image.isEmpty()) {
+            else if ((tag == QStringLiteral("thumbnail") || tag == QStringLiteral("content")
+                      || tag == QStringLiteral("enclosure")) && image.isEmpty()) {
                 const QString type = attributes.value(QStringLiteral("type")).toString();
                 const QString candidate = attributes.value(QStringLiteral("url")).toString();
-                if (!candidate.isEmpty() && (tag != QStringLiteral("enclosure") || type.startsWith(QStringLiteral("image/")))) image = candidate;
+                const QString medium = attributes.value(QStringLiteral("medium")).toString();
+                const QString path = feedUrl.resolved(QUrl(candidate)).path().toLower();
+                const bool imageExtension = path.endsWith(QStringLiteral(".avif")) || path.endsWith(QStringLiteral(".gif"))
+                    || path.endsWith(QStringLiteral(".jpeg")) || path.endsWith(QStringLiteral(".jpg"))
+                    || path.endsWith(QStringLiteral(".png")) || path.endsWith(QStringLiteral(".webp"));
+                const bool imageType = type.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)
+                    || medium.compare(QStringLiteral("image"), Qt::CaseInsensitive) == 0;
+                if (!candidate.isEmpty() && (tag == QStringLiteral("thumbnail") || imageType || imageExtension)) image = candidate;
                 xml.skipCurrentElement();
-            } else if (tag == QStringLiteral("description") || tag == QStringLiteral("summary")) {
+            } else if (tag == QStringLiteral("description") || tag == QStringLiteral("summary")
+                       || tag == QStringLiteral("encoded")) {
                 const QString html = xml.readElementText(QXmlStreamReader::IncludeChildElements);
                 if (image.isEmpty()) {
                     static const QRegularExpression imgSource(QStringLiteral("<img[^>]+src=['\\\"]([^'\\\"]+)['\\\"]"), QRegularExpression::CaseInsensitiveOption);
@@ -82,16 +116,19 @@ QVariantList parseFeed(const QByteArray &body, const QString &source) {
             } else xml.skipCurrentElement();
         }
 
-        if (title.isEmpty() || link.isEmpty()) continue;
+        const QString secureLink = secureResolvedUrl(link);
+        if (title.isEmpty() || secureLink.isEmpty()) continue;
+        image = secureResolvedUrl(image);
         const QDateTime date = QDateTime::fromString(published, Qt::RFC2822Date).isValid()
             ? QDateTime::fromString(published, Qt::RFC2822Date)
             : QDateTime::fromString(published, Qt::ISODate);
         const QString when = date.isValid() ? date.toLocalTime().toString(QStringLiteral("d MMM · HH:mm")) : QString();
         items.append(QVariantMap{{QStringLiteral("source"), source}, {QStringLiteral("title"), title},
-                                 {QStringLiteral("link"), link}, {QStringLiteral("imageUrl"), image},
+                                 {QStringLiteral("link"), secureLink}, {QStringLiteral("imageUrl"), image},
                                  {QStringLiteral("time"), when},
                                  {QStringLiteral("published"), date.isValid() ? date.toUTC().toString(Qt::ISODate) : QString()}});
     }
+    if (validFeed) *validFeed = recognizedRoot && !xml.hasError();
     return items;
 }
 
@@ -119,6 +156,20 @@ const QList<City> cities{
     {QStringLiteral("Pechino"), QStringLiteral("Asia/Shanghai"), 39.9042, 116.4074},
 };
 
+struct MapCity {
+    QString name;
+    double latitude;
+    double longitude;
+};
+
+const QList<MapCity> mapCities{
+    {QStringLiteral("BRAȘOV"), 45.6580, 25.6010},
+    {QStringLiteral("CODLEA"), 45.6970, 25.4470},
+    {QStringLiteral("SĂCELE"), 45.6170, 25.6940},
+    {QStringLiteral("SF. GHEORGHE"), 45.8680, 25.7920},
+    {QStringLiteral("FĂGĂRAȘ"), 45.8416, 24.9731},
+};
+
 struct MarketAsset {
     QString id;
     QString symbol;
@@ -135,12 +186,59 @@ const QList<MarketAsset> marketAssets{
     {QStringLiteral("TSLA"), QStringLiteral("TSLA"), false},
 };
 
+QString formatMarketTimestamp(const QJsonValue &value) {
+    if (value.isUndefined() || value.isNull()) return QString();
+
+    QDateTime timestamp;
+    if (value.isDouble()) {
+        qint64 epoch = static_cast<qint64>(value.toDouble());
+        if (epoch > 0) {
+            if (epoch < 100'000'000'000LL) epoch *= 1000;
+            timestamp = QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::UTC);
+        }
+    }
+
+    const QString raw = value.isString() ? value.toString().trimmed() : value.toVariant().toString();
+    if (!timestamp.isValid() && !raw.isEmpty()) {
+        timestamp = QDateTime::fromString(raw, Qt::ISODateWithMs);
+        if (!timestamp.isValid()) timestamp = QDateTime::fromString(raw, Qt::ISODate);
+        if (!timestamp.isValid()) {
+            const QDate date = QDate::fromString(raw.left(10), Qt::ISODate);
+            const QTime time = QTime::fromString(raw.mid(11, 8), QStringLiteral("HH:mm:ss"));
+            if (date.isValid() && time.isValid())
+                timestamp = QDateTime(date, time, QTimeZone::UTC);
+        }
+        if (timestamp.isValid()) {
+            const bool explicitZone = raw.endsWith(QLatin1Char('Z'), Qt::CaseInsensitive)
+                || QRegularExpression(QStringLiteral("[+-]\\d{2}:?\\d{2}$")).match(raw).hasMatch();
+            if (!explicitZone)
+                timestamp = QDateTime(timestamp.date(), timestamp.time(), QTimeZone::UTC);
+        }
+    }
+    if (!timestamp.isValid()) return raw;
+
+    timestamp = timestamp.toLocalTime();
+    return timestamp.date() == QDateTime::currentDateTime().date()
+        ? timestamp.toString(QStringLiteral("HH:mm"))
+        : timestamp.toString(QStringLiteral("dd/MM HH:mm"));
+}
+
 } // namespace
 
 Backend::Backend(bool previewMode, QObject *parent)
     : QObject(parent), m_previewMode(previewMode),
       m_networkEnabled(!qEnvironmentVariableIsSet("OMARCHY_CONTROL_ROOM_DISABLE_NETWORK")) {
     setObjectName(QStringLiteral("backend"));
+    for (qsizetype index = 0; index < mapCities.size(); ++index) {
+        const MapCity &city = mapCities.at(index);
+        m_mapWeatherCities.append(QVariantMap{
+            {QStringLiteral("name"), city.name},
+            {QStringLiteral("latitude"), city.latitude},
+            {QStringLiteral("longitude"), city.longitude},
+            {QStringLiteral("temperatureText"), QString()},
+            {QStringLiteral("main"), index == 0},
+        });
+    }
     if (m_previewMode) {
         const QList<int> temperatures{18, 5, 8, 7, 9, 6, 4, 3, 0, 5};
         for (qsizetype index = 0; index < cities.size(); ++index) {
@@ -154,7 +252,21 @@ Backend::Backend(bool previewMode, QObject *parent)
                 {QStringLiteral("weatherAvailable"), true},
             });
         }
+        const QList<int> localTemperatures{-2, -1, -3, -4, -1};
+        m_mapWeatherCities.clear();
+        for (qsizetype index = 0; index < mapCities.size(); ++index) {
+            const MapCity &city = mapCities.at(index);
+            m_mapWeatherCities.append(QVariantMap{
+                {QStringLiteral("name"), city.name},
+                {QStringLiteral("latitude"), city.latitude},
+                {QStringLiteral("longitude"), city.longitude},
+                {QStringLiteral("temperatureText"), QStringLiteral("%1°C").arg(localTemperatures.at(index))},
+                {QStringLiteral("main"), index == 0},
+                {QStringLiteral("weatherAvailable"), true},
+            });
+        }
         m_weatherStatus = QStringLiteral("METEO DEMO");
+        m_weatherUpdatedAt = QStringLiteral("DEMO");
         const QList<double> samplePrices{44188.85, 1405.33, 72.61, 118.42, 245.67, 418.23, 319.90};
         const QList<double> sampleChanges{4.43, 3.70, -0.82, 2.15, 0.62, -0.31, 1.24};
         for (qsizetype index = 0; index < marketAssets.size(); ++index) {
@@ -248,18 +360,23 @@ Backend::Backend(bool previewMode, QObject *parent)
                                              {QStringLiteral("minutesAgo"), 1}}};
         m_navidromeHistoryStatus = QStringLiteral("CRONOLOGIA DEMO");
         m_navidromePlaybackStatus = QStringLiteral("RIPRODUZIONE DEMO");
-    } else if (m_networkEnabled) {
+        m_navidromeHistoryStale = false;
+        m_navidromePlaybackStale = false;
+        m_navidromeHistoryUpdatedAt = QStringLiteral("DEMO");
+        m_navidromePlaybackUpdatedAt = QStringLiteral("DEMO");
+    } else {
         m_navidromeHistoryTimer.setInterval(15 * 60 * 1000);
         connect(&m_navidromeHistoryTimer, &QTimer::timeout, this, &Backend::refreshNavidromeHistory);
         refreshNavidromeHistory();
         m_navidromeHistoryTimer.start();
-        m_navidromePlaybackTimer.setInterval(30 * 1000);
-        connect(&m_navidromePlaybackTimer, &QTimer::timeout, this, &Backend::refreshNavidromePlayback);
-        refreshNavidromePlayback();
-        m_navidromePlaybackTimer.start();
-    } else {
-        m_navidromeHistoryStatus = QStringLiteral("Cronologia offline · rete disabilitata");
-        m_navidromePlaybackStatus = QStringLiteral("Riproduzione offline · rete disabilitata");
+        if (m_networkEnabled) {
+            m_navidromePlaybackTimer.setInterval(30 * 1000);
+            connect(&m_navidromePlaybackTimer, &QTimer::timeout, this, &Backend::refreshNavidromePlayback);
+            refreshNavidromePlayback();
+            m_navidromePlaybackTimer.start();
+        } else {
+            m_navidromePlaybackStatus = QStringLiteral("Riproduzione offline · rete disabilitata");
+        }
     }
 }
 
@@ -309,6 +426,10 @@ void Backend::refreshWeather() {
         latitudes.append(QString::number(city.latitude, 'f', 4));
         longitudes.append(QString::number(city.longitude, 'f', 4));
     }
+    for (const MapCity &city : mapCities) {
+        latitudes.append(QString::number(city.latitude, 'f', 4));
+        longitudes.append(QString::number(city.longitude, 'f', 4));
+    }
     for (const auto &[latitude, longitude] : mapGrid) {
         latitudes.append(QString::number(latitude, 'f', 4));
         longitudes.append(QString::number(longitude, 'f', 4));
@@ -333,11 +454,13 @@ void Backend::refreshWeather() {
     QNetworkReply *reply = m_network.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, mapGrid] {
         if (reply->error() != QNetworkReply::NoError) {
-            const QString updated = m_weatherByCity.isEmpty()
-                ? QString() : QStringLiteral(" · ultimo dato %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+            const QString updated = m_weatherUpdatedAt.isEmpty()
+                ? QStringLiteral(" · nessun dato recente")
+                : QStringLiteral(" · ultimo dato %1").arg(m_weatherUpdatedAt);
             m_weatherStatus = QStringLiteral("Meteo non disponibile%1").arg(updated);
             reply->deleteLater();
             emit clocksChanged();
+            emit weatherGridChanged();
             return;
         }
 
@@ -347,6 +470,7 @@ void Backend::refreshWeather() {
             m_weatherStatus = QStringLiteral("Risposta meteo non valida");
             reply->deleteLater();
             emit clocksChanged();
+            emit weatherGridChanged();
             return;
         }
         const QJsonArray locations = document.isArray() ? document.array() : QJsonArray{document.object()};
@@ -374,9 +498,33 @@ void Backend::refreshWeather() {
             });
         }
 
+        QVariantList mapWeatherCities = m_mapWeatherCities;
+        qsizetype localCityCount = 0;
+        const qsizetype localOffset = cities.size();
+        for (qsizetype index = 0; index < mapCities.size() && localOffset + index < locations.size(); ++index) {
+            const MapCity &city = mapCities.at(index);
+            const QJsonObject current = locations.at(localOffset + index).toObject()
+                .value(QStringLiteral("current")).toObject();
+            QVariantMap item{
+                {QStringLiteral("name"), city.name},
+                {QStringLiteral("latitude"), city.latitude},
+                {QStringLiteral("longitude"), city.longitude},
+                {QStringLiteral("temperatureText"), QString()},
+                {QStringLiteral("main"), index == 0},
+                {QStringLiteral("weatherAvailable"), false},
+            };
+            if (current.value(QStringLiteral("temperature_2m")).isDouble()) {
+                item.insert(QStringLiteral("temperatureText"),
+                            QStringLiteral("%1°C").arg(qRound(current.value(QStringLiteral("temperature_2m")).toDouble())));
+                item.insert(QStringLiteral("weatherAvailable"), true);
+                ++localCityCount;
+            }
+            mapWeatherCities[index] = item;
+        }
+
         QVariantList weatherTimes;
         QVariantList weatherGrid;
-        const qsizetype gridOffset = cities.size();
+        const qsizetype gridOffset = cities.size() + mapCities.size();
         if (locations.size() > gridOffset) {
             const QJsonArray times = locations.at(gridOffset).toObject().value(QStringLiteral("hourly")).toObject()
                 .value(QStringLiteral("time")).toArray();
@@ -385,7 +533,7 @@ void Backend::refreshWeather() {
                 QDateTime frameTime = QDateTime::fromString(value.toString(), QStringLiteral("yyyy-MM-dd'T'HH:mm"));
                 frameTime.setTimeZone(QTimeZone("Europe/Bucharest"));
                 const int offsetHours = qRound(now.secsTo(frameTime) / 3600.0);
-                const QString label = offsetHours == 0 ? QStringLiteral("ORA")
+                const QString label = offsetHours == 0 ? QStringLiteral("MODELLO ORA")
                     : offsetHours < 0 ? QStringLiteral("MODELLO %1 h").arg(offsetHours)
                                       : QStringLiteral("PREVISIONE +%1 h").arg(offsetHours);
                 weatherTimes.append(QVariantMap{{QStringLiteral("time"), value.toString()},
@@ -412,16 +560,22 @@ void Backend::refreshWeather() {
                 {QStringLiteral("precipitation"), precipitationValues},
             });
         }
-        m_weatherTimes = weatherTimes;
-        m_weatherGrid = weatherGrid;
-        if (next.size() == cities.size() && weatherGrid.size() == mapGrid.size() && !weatherTimes.isEmpty()) {
-            m_weatherByCity = next;
-            m_weatherStatus = QStringLiteral("Meteo aggiornato · griglia %1 punti · %2")
-                .arg(weatherGrid.size()).arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+        if (!weatherTimes.isEmpty()) m_weatherTimes = weatherTimes;
+        if (!weatherGrid.isEmpty()) m_weatherGrid = weatherGrid;
+        m_mapWeatherCities = mapWeatherCities;
+        if (!next.isEmpty()) m_weatherByCity = next;
+        if (localCityCount > 0 || !weatherGrid.isEmpty()) {
+            m_weatherUpdatedAt = QDateTime::currentDateTime().toTimeZone(QTimeZone("Europe/Bucharest"))
+                                     .toString(QStringLiteral("HH:mm"));
+        }
+        const bool complete = next.size() == cities.size() && localCityCount == mapCities.size()
+            && weatherGrid.size() == mapGrid.size() && !weatherTimes.isEmpty();
+        if (complete) {
+            m_weatherStatus = QStringLiteral("Meteo aggiornato · %1").arg(m_weatherUpdatedAt);
         } else {
-            m_weatherStatus = QStringLiteral("Meteo parziale · %1/10 città · griglia %2/49")
-                .arg(next.size()).arg(weatherGrid.size());
-            if (!next.isEmpty()) m_weatherByCity = next;
+            m_weatherStatus = QStringLiteral("Meteo parziale · %1/10 città · locali %2/5 · griglia %3/49 · %4")
+                .arg(next.size()).arg(localCityCount).arg(weatherGrid.size())
+                .arg(m_weatherUpdatedAt.isEmpty() ? QStringLiteral("nessun dato recente") : m_weatherUpdatedAt);
         }
         reply->deleteLater();
         refreshClocks();
@@ -444,6 +598,11 @@ QVariantList Backend::markets() const {
         if (!item.contains(QStringLiteral("available"))) item.insert(QStringLiteral("available"), false);
         if (!item.contains(QStringLiteral("marketOpen"))) item.insert(QStringLiteral("marketOpen"), false);
         if (!item.contains(QStringLiteral("marketOpenAvailable"))) item.insert(QStringLiteral("marketOpenAvailable"), false);
+        const bool stale = !item.value(QStringLiteral("available")).toBool()
+            || item.value(QStringLiteral("priceStale")).toBool()
+            || item.value(QStringLiteral("fxStale")).toBool()
+            || item.value(QStringLiteral("sparklineStale")).toBool();
+        item.insert(QStringLiteral("stale"), stale);
         result.append(item);
     }
     return result;
@@ -454,6 +613,8 @@ void Backend::refreshMarkets() {
 
     m_cryptoPending = 5;
     m_cryptoHadError = false;
+    m_cryptoPricesUpdated.clear();
+    m_cryptoSparklinesUpdated.clear();
     m_marketStatus = QStringLiteral("Aggiornamento crypto…");
     emit marketsChanged();
 
@@ -475,6 +636,7 @@ void Backend::refreshMarkets() {
     QNetworkReply *ticker = m_network.get(requestFor(tickerUrl));
     connect(ticker, &QNetworkReply::finished, this, [this, ticker] {
         bool success = ticker->error() == QNetworkReply::NoError;
+        QSet<QString> updatedSymbols;
         if (success) {
             const QJsonDocument document = QJsonDocument::fromJson(ticker->readAll());
             success = document.isArray();
@@ -498,11 +660,17 @@ void Backend::refreshMarkets() {
                     item.insert(QStringLiteral("updatedAt"), QDateTime::fromMSecsSinceEpoch(closeTime, QTimeZone::UTC)
                         .toLocalTime().toString(QStringLiteral("dd/MM HH:mm")));
                     m_marketData.insert(asset->id, item);
+                    updatedSymbols.insert(asset->id);
                 }
-                success = std::count_if(marketAssets.cbegin(), marketAssets.cend(), [this](const MarketAsset &asset) {
-                    return asset.crypto && m_marketData.value(asset.id).value(QStringLiteral("available")).toBool();
-                }) == 4;
+                success = updatedSymbols.size() == 4;
+                m_cryptoPricesUpdated = updatedSymbols;
             }
+        }
+        for (const MarketAsset &asset : marketAssets) {
+            if (!asset.crypto) continue;
+            QVariantMap item = m_marketData.value(asset.id);
+            item.insert(QStringLiteral("priceStale"), !updatedSymbols.contains(asset.id));
+            m_marketData.insert(asset.id, item);
         }
         ticker->deleteLater();
         finishCryptoRequest(success);
@@ -537,6 +705,12 @@ void Backend::refreshMarkets() {
             if (success) {
                 QVariantMap item = m_marketData.value(asset.id);
                 item.insert(QStringLiteral("sparkline"), points);
+                item.insert(QStringLiteral("sparklineStale"), false);
+                m_marketData.insert(asset.id, item);
+                m_cryptoSparklinesUpdated.insert(asset.id);
+            } else {
+                QVariantMap item = m_marketData.value(asset.id);
+                item.insert(QStringLiteral("sparklineStale"), true);
                 m_marketData.insert(asset.id, item);
             }
             chart->deleteLater();
@@ -554,12 +728,24 @@ void Backend::refreshMarkets() {
 
     if (m_twelveDataApiKey.isEmpty()) {
         m_stockStatus = QStringLiteral("Azioni: API key Twelve Data da configurare");
+        for (const MarketAsset &asset : marketAssets) {
+            if (asset.crypto) continue;
+            QVariantMap item = m_marketData.value(asset.id);
+            item.insert(QStringLiteral("priceStale"), true);
+            item.insert(QStringLiteral("fxStale"), true);
+            item.insert(QStringLiteral("fxAvailable"), m_usdToEur > 0.0);
+            item.insert(QStringLiteral("sparklineStale"), true);
+            m_marketData.insert(asset.id, item);
+        }
         publishMarketState();
         return;
     }
 
     m_stockPending = 7;
     m_stockHadError = false;
+    m_stockQuotesUpdated.clear();
+    m_stockSparklinesUpdated.clear();
+    m_usdToEurUpdatedThisCycle = false;
     m_stockPricesUsd.clear();
     m_stockChanges.clear();
     m_stockSparklinesUsd.clear();
@@ -575,6 +761,7 @@ void Backend::refreshMarkets() {
         quoteQuery.addQueryItem(QStringLiteral("symbol"), stock);
         quoteQuery.addQueryItem(QStringLiteral("apikey"), m_twelveDataApiKey);
         quoteQuery.addQueryItem(QStringLiteral("prepost"), QStringLiteral("false"));
+        quoteQuery.addQueryItem(QStringLiteral("timezone"), QStringLiteral("UTC"));
         quoteUrl.setQuery(quoteQuery);
         QNetworkReply *quoteReply = m_network.get(requestFor(quoteUrl));
         connect(quoteReply, &QNetworkReply::finished, this, [this, quoteReply, stock] {
@@ -588,7 +775,12 @@ void Backend::refreshMarkets() {
                 if (success) {
                     m_stockPricesUsd.insert(stock, price);
                     m_stockChanges.insert(stock, change);
-                    m_stockQuoteTimes.insert(stock, quote.value(QStringLiteral("datetime")).toString());
+                    const QJsonValue updateTime = !quote.value(QStringLiteral("last_update_at")).isUndefined()
+                        ? quote.value(QStringLiteral("last_update_at"))
+                        : !quote.value(QStringLiteral("timestamp")).isUndefined()
+                            ? quote.value(QStringLiteral("timestamp")) : quote.value(QStringLiteral("datetime"));
+                    m_stockQuoteTimes.insert(stock, formatMarketTimestamp(updateTime));
+                    m_stockQuotesUpdated.insert(stock);
                     if (quote.value(QStringLiteral("is_market_open")).isBool()) {
                         m_stockMarketOpen.insert(stock, quote.value(QStringLiteral("is_market_open")).toBool());
                     }
@@ -621,7 +813,10 @@ void Backend::refreshMarkets() {
                 std::reverse(points.begin(), points.end());
                 success = success && points.size() > 2;
             }
-            if (success) m_stockSparklinesUsd.insert(stock, points);
+            if (success) {
+                m_stockSparklinesUsd.insert(stock, points);
+                m_stockSparklinesUpdated.insert(stock);
+            }
             seriesReply->deleteLater();
             finishStockRequest(success);
         });
@@ -631,6 +826,7 @@ void Backend::refreshMarkets() {
     QUrlQuery exchangeQuery;
     exchangeQuery.addQueryItem(QStringLiteral("symbol"), QStringLiteral("USD/EUR"));
     exchangeQuery.addQueryItem(QStringLiteral("apikey"), m_twelveDataApiKey);
+    exchangeQuery.addQueryItem(QStringLiteral("timezone"), QStringLiteral("UTC"));
     exchangeUrl.setQuery(exchangeQuery);
     QNetworkReply *exchangeReply = m_network.get(requestFor(exchangeUrl));
     connect(exchangeReply, &QNetworkReply::finished, this, [this, exchangeReply] {
@@ -642,7 +838,8 @@ void Backend::refreshMarkets() {
             success = ok && rate > 0.0;
             if (success) {
                 m_usdToEur = rate;
-                m_usdToEurUpdatedAt = data.value(QStringLiteral("timestamp")).toString();
+                m_usdToEurUpdatedAt = formatMarketTimestamp(data.value(QStringLiteral("timestamp")));
+                m_usdToEurUpdatedThisCycle = true;
             }
         }
         exchangeReply->deleteLater();
@@ -653,13 +850,14 @@ void Backend::refreshMarkets() {
 void Backend::finishCryptoRequest(bool success) {
     if (!success) m_cryptoHadError = true;
     if (m_cryptoPending > 0) --m_cryptoPending;
-    int available = 0;
-    for (const MarketAsset &asset : marketAssets)
-        if (asset.crypto && m_marketData.value(asset.id).value(QStringLiteral("available")).toBool()) ++available;
     if (m_cryptoPending == 0) {
-        m_marketStatus = m_cryptoHadError || available != 4
-            ? QStringLiteral("Crypto parziali · %1/4 disponibili · %2").arg(available).arg(QTime::currentTime().toString(QStringLiteral("HH:mm")))
-            : QStringLiteral("Crypto aggiornate · %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+        const int priceCount = m_cryptoPricesUpdated.size();
+        const int chartCount = m_cryptoSparklinesUpdated.size();
+        const QString checkTime = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+        m_marketStatus = m_cryptoHadError || priceCount != 4 || chartCount != 4
+            ? QStringLiteral("Crypto parziali · %1/4 prezzi · %2/4 grafici · controllo %3")
+                .arg(priceCount).arg(chartCount).arg(checkTime)
+            : QStringLiteral("Crypto aggiornate · controllo %1").arg(checkTime);
     }
     publishMarketState();
 }
@@ -668,31 +866,45 @@ void Backend::finishStockRequest(bool success) {
     if (!success) m_stockHadError = true;
     if (m_stockPending > 0) --m_stockPending;
     if (m_stockPending == 0) {
-        int available = 0;
+        const int freshQuotes = m_stockQuotesUpdated.size();
         for (const QString &stock : {QStringLiteral("AAPL"), QStringLiteral("MSFT"), QStringLiteral("TSLA")}) {
-            const bool quoteOk = m_stockPricesUsd.contains(stock) && m_usdToEur > 0.0;
-            if (!quoteOk) continue;
-            ++available;
             QVariantMap item = m_marketData.value(stock);
-            item.insert(QStringLiteral("price"), m_stockPricesUsd.value(stock) * m_usdToEur);
-            item.insert(QStringLiteral("change"), m_stockChanges.value(stock, -1000.0));
-            item.insert(QStringLiteral("available"), true);
-            item.insert(QStringLiteral("marketOpen"), m_stockMarketOpen.value(stock, false));
-            item.insert(QStringLiteral("marketOpenAvailable"), m_stockMarketOpen.contains(stock));
-            item.insert(QStringLiteral("updatedAt"), m_stockQuoteTimes.value(stock));
+            const bool quoteFresh = m_stockQuotesUpdated.contains(stock);
+            const bool hasRate = m_usdToEur > 0.0;
+            if (quoteFresh && hasRate) {
+                item.insert(QStringLiteral("price"), m_stockPricesUsd.value(stock) * m_usdToEur);
+                item.insert(QStringLiteral("change"), m_stockChanges.value(stock, -1000.0));
+                item.insert(QStringLiteral("available"), true);
+                item.insert(QStringLiteral("marketOpen"), m_stockMarketOpen.value(stock, false));
+                item.insert(QStringLiteral("marketOpenAvailable"), m_stockMarketOpen.contains(stock));
+                item.insert(QStringLiteral("updatedAt"), m_stockQuoteTimes.value(stock));
+            }
+            item.insert(QStringLiteral("priceStale"), !quoteFresh);
+            item.insert(QStringLiteral("fxStale"), !m_usdToEurUpdatedThisCycle);
+            item.insert(QStringLiteral("fxAvailable"), hasRate);
+            item.insert(QStringLiteral("fxUpdatedAt"), m_usdToEurUpdatedAt);
             QVariantList points;
-            for (const QVariant &point : m_stockSparklinesUsd.value(stock))
-                points.append(point.toDouble() * m_usdToEur);
-            item.insert(QStringLiteral("sparkline"), points);
+            if (hasRate) {
+                for (const QVariant &point : m_stockSparklinesUsd.value(stock))
+                    points.append(point.toDouble() * m_usdToEur);
+            }
+            if (!points.isEmpty()) item.insert(QStringLiteral("sparkline"), points);
+            item.insert(QStringLiteral("sparklineStale"), !m_stockSparklinesUpdated.contains(stock));
             m_marketData.insert(stock, item);
         }
         const QString session = m_stockMarketOpen.contains(QStringLiteral("AAPL"))
             ? (m_stockMarketOpen.value(QStringLiteral("AAPL")) ? QStringLiteral(" · Nasdaq aperto") : QStringLiteral(" · Nasdaq chiuso"))
             : QStringLiteral(" · seduta N/D");
-        const QString rateTime = m_usdToEurUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · FX %1").arg(m_usdToEurUpdatedAt);
-        m_stockStatus = m_stockHadError || available != 3
-            ? QStringLiteral("Azioni parziali · %1/3%2%3").arg(available).arg(session, rateTime)
-            : QStringLiteral("Azioni aggiornate · %1%2%3").arg(QTime::currentTime().toString(QStringLiteral("HH:mm")), session, rateTime);
+        const int freshCharts = m_stockSparklinesUpdated.size();
+        const QString fxState = m_usdToEur <= 0.0 ? QStringLiteral(" · USD/EUR N/D")
+            : QStringLiteral(" · USD/EUR %1%2")
+                .arg(m_usdToEurUpdatedAt.isEmpty() ? QStringLiteral("ora N/D") : m_usdToEurUpdatedAt,
+                     m_usdToEurUpdatedThisCycle ? QString() : QStringLiteral(" · precedente"));
+        const QString checkTime = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+        m_stockStatus = m_stockHadError || freshQuotes != 3 || freshCharts != 3 || !m_usdToEurUpdatedThisCycle
+            ? QStringLiteral("Azioni parziali · %1/3 quote · %2/3 grafici · controllo %3%4%5")
+                .arg(freshQuotes).arg(freshCharts).arg(checkTime, session, fxState)
+            : QStringLiteral("Azioni aggiornate · controllo %1%2%3").arg(checkTime, session, fxState);
     }
     publishMarketState();
 }
@@ -727,11 +939,12 @@ void Backend::readNavidromeConfig() {
 }
 
 void Backend::refreshNavidromeHistory() {
-    if (!m_networkEnabled || m_previewMode) return;
+    if (m_previewMode) return;
     readNavidromeConfig();
     if (!QFileInfo::exists(m_navidromeDatabasePath)) {
-        m_navidromeHistoryStatus = QStringLiteral("Database Navidrome non disponibile");
-        m_navidromeStats.clear();
+        m_navidromeHistoryStale = true;
+        m_navidromeHistoryStatus = QStringLiteral("Database Navidrome non disponibile%1")
+            .arg(m_navidromeHistoryUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_navidromeHistoryUpdatedAt));
         emit navidromeChanged();
         return;
     }
@@ -759,24 +972,30 @@ void Backend::refreshNavidromeHistory() {
             const auto weekCounts = countsSince(now - 7 * 24 * 60 * 60);
             const auto monthCounts = countsSince(now - 30 * 24 * 60 * 60);
             QHash<qint64, int> activityCounts;
+            bool activityAvailable = false;
             if (query.prepare(QStringLiteral("SELECT (submission_time / 3600) * 3600, COUNT(*) FROM scrobbles WHERE submission_time >= ? GROUP BY 1"))) {
                 query.addBindValue(now - 24 * 60 * 60);
-                if (query.exec())
+                if (query.exec()) {
+                    activityAvailable = true;
                     while (query.next()) activityCounts.insert(query.value(0).toLongLong(), query.value(1).toInt());
+                }
             }
             QVariantList activity;
             const qint64 currentHour = (now / 3600) * 3600;
-            for (int index = 23; index >= 0; --index) {
-                const qint64 bucket = currentHour - index * 3600;
-                const QString hour = QDateTime::fromSecsSinceEpoch(bucket, QTimeZone::UTC).toLocalTime().toString(QStringLiteral("HH"));
-                activity.append(QVariantMap{{QStringLiteral("hour"), hour}, {QStringLiteral("count"), activityCounts.value(bucket)}});
+            if (activityAvailable) {
+                for (int index = 23; index >= 0; --index) {
+                    const qint64 bucket = currentHour - index * 3600;
+                    const QString hour = QDateTime::fromSecsSinceEpoch(bucket, QTimeZone::UTC).toLocalTime().toString(QStringLiteral("HH"));
+                    activity.append(QVariantMap{{QStringLiteral("hour"), hour}, {QStringLiteral("count"), activityCounts.value(bucket)}});
+                }
             }
             success = todayCounts.first >= 0 && weekCounts.first >= 0 && monthCounts.first >= 0;
             if (success) {
                 stats = QVariantMap{{QStringLiteral("today"), todayCounts.first}, {QStringLiteral("week"), weekCounts.first},
                                     {QStringLiteral("month"), monthCounts.first}, {QStringLiteral("uniqueToday"), todayCounts.second},
                                     {QStringLiteral("uniqueWeek"), weekCounts.second}, {QStringLiteral("uniqueMonth"), monthCounts.second},
-                                    {QStringLiteral("activity"), activity}, {QStringLiteral("available"), true}};
+                                    {QStringLiteral("activity"), activity}, {QStringLiteral("activityAvailable"), activityAvailable},
+                                    {QStringLiteral("available"), true}};
             }
             database.close();
         }
@@ -784,10 +1003,13 @@ void Backend::refreshNavidromeHistory() {
     QSqlDatabase::removeDatabase(connection);
     if (success) {
         m_navidromeStats = stats;
-        m_navidromeHistoryStatus = QStringLiteral("Cronologia locale aggiornata · %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+        m_navidromeHistoryStale = false;
+        m_navidromeHistoryUpdatedAt = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM HH:mm"));
+        m_navidromeHistoryStatus = QStringLiteral("Cronologia locale aggiornata · %1").arg(m_navidromeHistoryUpdatedAt);
     } else {
-        m_navidromeHistoryStatus = QStringLiteral("Cronologia Navidrome non leggibile");
-        m_navidromeStats.clear();
+        m_navidromeHistoryStale = true;
+        m_navidromeHistoryStatus = QStringLiteral("Cronologia Navidrome non leggibile%1")
+            .arg(m_navidromeHistoryUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_navidromeHistoryUpdatedAt));
     }
     emit navidromeChanged();
 }
@@ -796,8 +1018,9 @@ void Backend::refreshNavidromePlayback() {
     if (!m_networkEnabled || m_previewMode) return;
     readNavidromeConfig();
     if (m_navidromeApiKey.isEmpty() && (m_navidromeUsername.isEmpty() || m_navidromePassword.isEmpty())) {
-        m_navidromeNowPlaying.clear();
-        m_navidromePlaybackStatus = QStringLiteral("Credenziali Navidrome da configurare");
+        m_navidromePlaybackStale = true;
+        m_navidromePlaybackStatus = QStringLiteral("Credenziali Navidrome da configurare%1")
+            .arg(m_navidromePlaybackUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_navidromePlaybackUpdatedAt));
         emit navidromeChanged();
         return;
     }
@@ -827,15 +1050,18 @@ void Backend::refreshNavidromePlayback() {
     QNetworkReply *reply = m_network.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         if (reply->error() != QNetworkReply::NoError) {
-            m_navidromePlaybackStatus = QStringLiteral("Navidrome non raggiungibile");
+            m_navidromePlaybackStale = true;
+            m_navidromePlaybackStatus = QStringLiteral("Navidrome non raggiungibile%1")
+                .arg(m_navidromePlaybackUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_navidromePlaybackUpdatedAt));
             reply->deleteLater();
             emit navidromeChanged();
             return;
         }
         const QJsonObject response = QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("subsonic-response")).toObject();
         if (response.value(QStringLiteral("status")).toString() != QStringLiteral("ok")) {
-            m_navidromeNowPlaying.clear();
-            m_navidromePlaybackStatus = QStringLiteral("Autenticazione Navidrome respinta o non supportata");
+            m_navidromePlaybackStale = true;
+            m_navidromePlaybackStatus = QStringLiteral("Autenticazione Navidrome respinta o non supportata%1")
+                .arg(m_navidromePlaybackUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_navidromePlaybackUpdatedAt));
             reply->deleteLater();
             emit navidromeChanged();
             return;
@@ -858,9 +1084,11 @@ void Backend::refreshNavidromePlayback() {
             });
         }
         m_navidromeNowPlaying = items;
+        m_navidromePlaybackStale = false;
+        m_navidromePlaybackUpdatedAt = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM HH:mm"));
         m_navidromePlaybackStatus = items.isEmpty()
-            ? QStringLiteral("Nessuna riproduzione segnalata")
-            : QStringLiteral("%1 riproduzioni segnalate · %2").arg(items.size()).arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+            ? QStringLiteral("Nessuna riproduzione segnalata · %1").arg(m_navidromePlaybackUpdatedAt)
+            : QStringLiteral("%1 riproduzioni segnalate · %2").arg(items.size()).arg(m_navidromePlaybackUpdatedAt);
         reply->deleteLater();
         emit navidromeChanged();
     });
@@ -882,6 +1110,7 @@ void Backend::refreshNews() {
     }
     m_newsPending = feeds.size();
     m_newsHadError = false;
+    m_newsHadSuccess = false;
     m_newsStatus = QStringLiteral("Aggiornamento RSS…");
     emit newsChanged();
 
@@ -893,10 +1122,22 @@ void Backend::refreshNews() {
         QNetworkReply *reply = m_network.get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply, feed] {
             if (reply->error() == QNetworkReply::NoError) {
-                const QVariantList parsed = parseFeed(reply->readAll(), feed.name);
-                for (const QVariant &entry : parsed) {
-                    const QVariantMap item = entry.toMap();
-                    m_newsByLink.insert(item.value(QStringLiteral("link")).toString(), item);
+                bool validFeed = false;
+                const QVariantList parsed = parseFeed(reply->readAll(), feed.name, feed.url, &validFeed);
+                if (validFeed) {
+                    m_newsHadSuccess = true;
+                    for (auto item = m_newsByLink.begin(); item != m_newsByLink.end();) {
+                        if (item.value().value(QStringLiteral("source")).toString() == feed.name)
+                            item = m_newsByLink.erase(item);
+                        else
+                            ++item;
+                    }
+                    for (const QVariant &entry : parsed) {
+                        const QVariantMap item = entry.toMap();
+                        m_newsByLink.insert(item.value(QStringLiteral("link")).toString(), item);
+                    }
+                } else {
+                    m_newsHadError = true;
                 }
             } else m_newsHadError = true;
 
@@ -908,11 +1149,25 @@ void Backend::refreshNews() {
                 return left.toMap().value(QStringLiteral("published")).toString() > right.toMap().value(QStringLiteral("published")).toString();
             });
             while (m_newsItems.size() > 40) m_newsItems.removeLast();
+            m_newsByLink.clear();
+            for (const QVariant &entry : m_newsItems) {
+                const QVariantMap item = entry.toMap();
+                m_newsByLink.insert(item.value(QStringLiteral("link")).toString(), item);
+            }
             if (--m_newsPending <= 0) {
-                const QString updated = QTime::currentTime().toString(QStringLiteral("HH:mm"));
-                m_newsStatus = m_newsHadError
-                    ? (m_newsItems.isEmpty() ? QStringLiteral("RSS non disponibile") : QStringLiteral("RSS parziali · ultimo dato %1").arg(updated))
-                    : QStringLiteral("RSS aggiornati · %1").arg(updated);
+                if (m_newsHadSuccess)
+                    m_newsUpdatedAt = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+                if (m_newsHadError && !m_newsHadSuccess) {
+                    m_newsStatus = m_newsUpdatedAt.isEmpty() || m_newsItems.isEmpty()
+                        ? QStringLiteral("RSS non disponibile")
+                        : QStringLiteral("RSS non disponibile · ultimo dato %1").arg(m_newsUpdatedAt);
+                } else if (m_newsHadError) {
+                    m_newsStatus = QStringLiteral("RSS parziali · %1 notizie · ultimo dato %2")
+                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt);
+                } else {
+                    m_newsStatus = QStringLiteral("RSS aggiornati · %1 notizie · %2")
+                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt);
+                }
             }
             emit newsChanged();
         });
@@ -932,6 +1187,8 @@ void Backend::refreshCodex() {
         m_codexLimits.clear();
         m_codexTodayPrompts = -1;
         m_codexTodayTokens = -1;
+        m_codexTodaySessions = -1;
+        m_codexUpdatedAt.clear();
         m_codexStale = true;
         m_codexStatus = QStringLiteral("Plugin Codex non trovato");
         emit codexChanged();
@@ -943,6 +1200,8 @@ void Backend::refreshCodex() {
         m_codexLimits.clear();
         m_codexTodayPrompts = -1;
         m_codexTodayTokens = -1;
+        m_codexTodaySessions = -1;
+        m_codexUpdatedAt.clear();
         m_codexStale = true;
         m_codexStatus = QStringLiteral("Record Codex non valido");
         emit codexChanged();
@@ -955,8 +1214,10 @@ void Backend::refreshCodex() {
         const QJsonObject limit = value.toObject();
         const QString label = limit.value(QStringLiteral("label")).toString();
         if (label.isEmpty()) continue;
+        const QJsonValue percent = limit.value(QStringLiteral("percent"));
+        const double percentValue = percent.isDouble() && percent.toDouble() >= 0.0 ? percent.toDouble() : -1.0;
         limits.append(QVariantMap{{QStringLiteral("label"), label},
-                                  {QStringLiteral("percent"), qBound(0.0, limit.value(QStringLiteral("percent")).toDouble(), 100.0)},
+                                  {QStringLiteral("percent"), percentValue},
                                   {QStringLiteral("resetsAt"), limit.value(QStringLiteral("resetsAt")).toString()}});
     }
     m_codexLimits = limits;
@@ -965,13 +1226,38 @@ void Backend::refreshCodex() {
     m_codexTodayPrompts = prompts.isDouble() ? qMax(0, prompts.toInt()) : -1;
     m_codexTodayTokens = tokens.isDouble()
         ? qMax<qlonglong>(0, static_cast<qlonglong>(tokens.toDouble())) : -1;
-    m_codexStale = record.value(QStringLiteral("limitsStale")).toBool(true) || !record.value(QStringLiteral("ready")).toBool();
+    const QJsonValue sessions = record.value(QStringLiteral("todaySessions"));
+    m_codexTodaySessions = sessions.isDouble() ? qMax(0, sessions.toInt()) : -1;
+    const QJsonValue fetchedAt = record.value(QStringLiteral("limitsFetchedAt"));
+    QDateTime fetchedTime;
+    if (fetchedAt.isDouble() && fetchedAt.toDouble() > 0.0) {
+        qint64 timestamp = static_cast<qint64>(fetchedAt.toDouble());
+        if (timestamp < 100'000'000'000LL) timestamp *= 1000;
+        fetchedTime = QDateTime::fromMSecsSinceEpoch(timestamp).toLocalTime();
+    } else if (fetchedAt.isString()) {
+        const QString timestamp = fetchedAt.toString();
+        fetchedTime = QDateTime::fromString(timestamp, Qt::ISODateWithMs);
+        if (!fetchedTime.isValid()) fetchedTime = QDateTime::fromString(timestamp, Qt::ISODate);
+        if (fetchedTime.isValid()) fetchedTime = fetchedTime.toLocalTime();
+    }
+    if (fetchedTime.isValid()) {
+        const QString format = fetchedTime.date() == QDateTime::currentDateTime().date()
+            ? QStringLiteral("HH:mm") : QStringLiteral("dd/MM HH:mm");
+        m_codexUpdatedAt = fetchedTime.toString(format);
+    } else {
+        m_codexUpdatedAt.clear();
+    }
+    m_codexStale = record.value(QStringLiteral("limitsStale")).toBool(true)
+        || !record.value(QStringLiteral("ready")).toBool() || m_codexLimits.isEmpty();
     if (m_codexLimits.isEmpty())
-        m_codexStatus = QStringLiteral("Limiti non disponibili");
+        m_codexStatus = QStringLiteral("Limiti non disponibili%1")
+            .arg(m_codexUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_codexUpdatedAt));
     else if (m_codexStale)
-        m_codexStatus = QStringLiteral("Dati Codex non aggiornati");
+        m_codexStatus = QStringLiteral("Dati Codex non aggiornati%1")
+            .arg(m_codexUpdatedAt.isEmpty() ? QString() : QStringLiteral(" · ultimo dato %1").arg(m_codexUpdatedAt));
     else
-        m_codexStatus = QStringLiteral("Codex aggiornato · %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm")));
+        m_codexStatus = m_codexUpdatedAt.isEmpty() ? QStringLiteral("Codex aggiornato")
+            : QStringLiteral("Codex aggiornato · %1").arg(m_codexUpdatedAt);
     emit codexChanged();
 }
 
@@ -1142,4 +1428,12 @@ void MapBridge::selectWebcam(const QString &id) {
 
 void MapBridge::selectFlight(const QString &hex) {
     if (m_backend) m_backend->selectFlight(hex);
+}
+
+void MapBridge::notifyMapReady() {
+    emit mapReadyFromPage();
+}
+
+void MapBridge::notifyWeatherStatus(const QString &status) {
+    emit weatherStatusFromPage(status);
 }

@@ -21,6 +21,7 @@
     window.setMuted = muted => { video.muted = Boolean(muted); };
     if (!source || !source.startsWith('https://')) {
       status.textContent = 'URL HLS non valida';
+      console.error('OCR_HLS_FAILED: invalid source');
     } else if (window.Hls && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true });
       hls.loadSource(source);
@@ -30,14 +31,21 @@
         video.play().catch(() => { status.textContent = 'Clicca play per avviare la webcam'; });
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) status.textContent = 'Flusso HLS non disponibile o non incorporabile';
+        if (data.fatal) {
+          status.textContent = 'Flusso HLS non disponibile o non incorporabile';
+          console.error('OCR_HLS_FAILED: fatal stream error');
+        }
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = source;
       video.addEventListener('loadedmetadata', () => { status.textContent = 'Webcam HLS · diretta'; });
-      video.addEventListener('error', () => { status.textContent = 'Flusso HLS non disponibile'; });
+      video.addEventListener('error', () => {
+        status.textContent = 'Flusso HLS non disponibile';
+        console.error('OCR_HLS_FAILED: native stream error');
+      });
     } else {
       status.textContent = 'Il browser non supporta HLS';
+      console.error('OCR_HLS_FAILED: browser does not support HLS');
     }
   </script>
 </body>

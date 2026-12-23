@@ -31,19 +31,21 @@ PanelFrame {
         function onWeatherGridChanged() { root.syncMap() }
     }
 
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.pageLoaded && root.mapRendererReady
-        onTriggered: {
-            if (!mapLoader.item) return
-            // Loader.item is declared as QObject by Qt; the loaded component is a WebEngineView.
-            // qmllint disable missing-property
-            mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.weatherStatus()", function(result) {
-                if (result) root.weatherFrameStatus = String(result)
-            })
-            // qmllint enable missing-property
+    Connections {
+        target: mapBridge
+        function onMapReadyFromPage() {
+            root.mapRendererReady = true
+            root.pageStatus = qsTr("MAPPA PRONTA")
+            root.syncMap()
         }
+        function onWeatherStatusFromPage(value) {
+            root.weatherFrameStatus = value
+        }
+    }
+
+    Connections {
+        target: theme
+        function onChanged() { root.syncMap() }
     }
 
     // Loader.item is declared QObject by Qt; the loaded component is a WebEngineView.
@@ -56,17 +58,13 @@ PanelFrame {
         mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setLayer('webcams', " + webcamsOn + ")")
         mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setWebcams(" + JSON.stringify(backend.webcams) + ")")
         mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setFlights(" + JSON.stringify(backend.flights) + ")")
-        mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setWeatherGrid(" + JSON.stringify(backend.weatherGrid) + "," + JSON.stringify(backend.weatherTimes) + ")")
-    }
-
-    function probeMap() {
-        if (!pageLoaded || !mapLoader.item) return
-        mapLoader.item.runJavaScript("({ready: !!window.controlRoomMap && window.controlRoomMap.ready(), status: document.getElementById('map-status') ? document.getElementById('map-status').textContent : 'MapLibre in caricamento'})", function(result) {
-            if (!result) return
-            root.mapRendererReady = Boolean(result.ready)
-            root.pageStatus = String(result.status || qsTr("MapLibre in caricamento"))
-            if (root.mapRendererReady) root.syncMap()
-        })
+        mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setMapCities(" + JSON.stringify(backend.mapWeatherCities) + ")")
+        mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setWeatherGrid(" + JSON.stringify(backend.weatherGrid) + "," + JSON.stringify(backend.weatherTimes) + "," + JSON.stringify(backend.weatherUpdatedAt) + "," + JSON.stringify(backend.weatherStatus) + ")")
+        mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setMapTheme(" + JSON.stringify({
+            accent: theme.accent.toString(), foreground: theme.foreground.toString(),
+            background: theme.background.toString(), muted: theme.colors.muted.toString(),
+            red: theme.colors.red.toString(), blue: theme.colors.blue.toString()
+        }) + ")")
     }
     // qmllint enable missing-property
 
@@ -124,13 +122,6 @@ PanelFrame {
                     root.pageStatus = qsTr("MAPLIBRE · ") + message
                 }
             }
-        }
-
-        Timer {
-            interval: 800
-            repeat: true
-            running: root.pageLoaded && !root.mapRendererReady
-            onTriggered: root.probeMap()
         }
 
         Rectangle {
@@ -249,7 +240,9 @@ PanelFrame {
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
-                        text: (root.selectedFlight.callsign || root.selectedFlight.hex || qsTr("Velivolo")) + " · " + root.selectedFlight.hex
+                        text: root.selectedFlight.callsign && root.selectedFlight.callsign !== root.selectedFlight.hex
+                            ? root.selectedFlight.callsign + " · " + root.selectedFlight.hex
+                            : (root.selectedFlight.hex || qsTr("Velivolo"))
                         color: theme.accent
                         font.pixelSize: Math.round(13 * theme.textSize / 10)
                         font.bold: true
@@ -348,7 +341,7 @@ PanelFrame {
             anchors.leftMargin: 12
             anchors.bottomMargin: 43
             visible: !backend.previewMode
-            width: weatherStatusLabel.implicitWidth + 18
+            width: Math.min(weatherStatusLabel.implicitWidth + 18, parent.width - 24)
             height: 25
             radius: 6
             color: theme.background
@@ -356,10 +349,12 @@ PanelFrame {
             Label {
                 id: weatherStatusLabel
                 anchors.centerIn: parent
+                width: parent.width - 18
                 text: root.weatherFrameStatus
                 color: theme.foreground
                 font.pixelSize: Math.round(9 * theme.textSize / 10)
                 font.bold: true
+                elide: Text.ElideRight
             }
         }
     }

@@ -4,6 +4,7 @@
 #include <QNetworkAccessManager>
 #include <QVariantList>
 #include <QHash>
+#include <QSet>
 #include <QFileSystemWatcher>
 #include <QTimer>
 
@@ -14,6 +15,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool audioMuted READ audioMuted NOTIFY audioMutedChanged)
     Q_PROPERTY(QVariantList clocks READ clocks NOTIFY clocksChanged)
     Q_PROPERTY(QString weatherStatus READ weatherStatus NOTIFY clocksChanged)
+    Q_PROPERTY(QString weatherUpdatedAt READ weatherUpdatedAt NOTIFY weatherGridChanged)
+    Q_PROPERTY(QVariantList mapWeatherCities READ mapWeatherCities NOTIFY weatherGridChanged)
     Q_PROPERTY(QVariantList weatherGrid READ weatherGrid NOTIFY weatherGridChanged)
     Q_PROPERTY(QVariantList weatherTimes READ weatherTimes NOTIFY weatherGridChanged)
     Q_PROPERTY(QVariantList webcams READ webcams NOTIFY webcamsChanged)
@@ -27,6 +30,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString stockStatus READ stockStatus NOTIFY marketsChanged)
     Q_PROPERTY(QVariantMap navidromeStats READ navidromeStats NOTIFY navidromeChanged)
     Q_PROPERTY(QVariantList navidromeNowPlaying READ navidromeNowPlaying NOTIFY navidromeChanged)
+    Q_PROPERTY(bool navidromeHistoryStale READ navidromeHistoryStale NOTIFY navidromeChanged)
+    Q_PROPERTY(bool navidromePlaybackStale READ navidromePlaybackStale NOTIFY navidromeChanged)
     Q_PROPERTY(QString navidromeHistoryStatus READ navidromeHistoryStatus NOTIFY navidromeChanged)
     Q_PROPERTY(QString navidromePlaybackStatus READ navidromePlaybackStatus NOTIFY navidromeChanged)
     Q_PROPERTY(QVariantList codexLimits READ codexLimits NOTIFY codexChanged)
@@ -34,6 +39,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool codexStale READ codexStale NOTIFY codexChanged)
     Q_PROPERTY(int codexTodayPrompts READ codexTodayPrompts NOTIFY codexChanged)
     Q_PROPERTY(qlonglong codexTodayTokens READ codexTodayTokens NOTIFY codexChanged)
+    Q_PROPERTY(int codexTodaySessions READ codexTodaySessions NOTIFY codexChanged)
 
 public:
     explicit Backend(bool previewMode, QObject *parent = nullptr);
@@ -43,6 +49,8 @@ public:
     bool audioMuted() const { return m_audioMuted; }
     QVariantList clocks() const { return m_clocks; }
     QString weatherStatus() const { return m_weatherStatus; }
+    QString weatherUpdatedAt() const { return m_weatherUpdatedAt; }
+    QVariantList mapWeatherCities() const { return m_mapWeatherCities; }
     QVariantList weatherGrid() const { return m_weatherGrid; }
     QVariantList weatherTimes() const { return m_weatherTimes; }
     QVariantList webcams() const { return m_webcams; }
@@ -56,6 +64,8 @@ public:
     QString stockStatus() const { return m_stockStatus; }
     QVariantMap navidromeStats() const { return m_navidromeStats; }
     QVariantList navidromeNowPlaying() const { return m_navidromeNowPlaying; }
+    bool navidromeHistoryStale() const { return m_navidromeHistoryStale; }
+    bool navidromePlaybackStale() const { return m_navidromePlaybackStale; }
     QString navidromeHistoryStatus() const { return m_navidromeHistoryStatus; }
     QString navidromePlaybackStatus() const { return m_navidromePlaybackStatus; }
     QVariantList codexLimits() const { return m_codexLimits; }
@@ -63,6 +73,7 @@ public:
     bool codexStale() const { return m_codexStale; }
     int codexTodayPrompts() const { return m_codexTodayPrompts; }
     qlonglong codexTodayTokens() const { return m_codexTodayTokens; }
+    int codexTodaySessions() const { return m_codexTodaySessions; }
 
     Q_INVOKABLE void toggleAudio();
     Q_INVOKABLE void refreshClocks();
@@ -108,6 +119,8 @@ private:
     QVariantList m_newsItems;
     QHash<QString, QVariantMap> m_weatherByCity;
     QString m_weatherStatus = QStringLiteral("Meteo in attesa");
+    QString m_weatherUpdatedAt;
+    QVariantList m_mapWeatherCities;
     QVariantList m_weatherGrid;
     QVariantList m_weatherTimes;
     QHash<QString, QVariantMap> m_marketData;
@@ -116,8 +129,13 @@ private:
     QString m_twelveDataApiKey;
     int m_cryptoPending = 0;
     bool m_cryptoHadError = false;
+    QSet<QString> m_cryptoPricesUpdated;
+    QSet<QString> m_cryptoSparklinesUpdated;
     int m_stockPending = 0;
     bool m_stockHadError = false;
+    QSet<QString> m_stockQuotesUpdated;
+    QSet<QString> m_stockSparklinesUpdated;
+    bool m_usdToEurUpdatedThisCycle = false;
     double m_usdToEur = -1.0;
     QHash<QString, double> m_stockPricesUsd;
     QHash<QString, double> m_stockChanges;
@@ -129,6 +147,8 @@ private:
     QString m_newsStatus = QStringLiteral("Fonti RSS in attesa");
     int m_newsPending = 0;
     bool m_newsHadError = false;
+    bool m_newsHadSuccess = false;
+    QString m_newsUpdatedAt;
     QFileSystemWatcher m_codexWatcher;
     QTimer m_codexDebounce;
     QString m_codexFile;
@@ -137,6 +157,8 @@ private:
     bool m_codexStale = false;
     int m_codexTodayPrompts = -1;
     qlonglong m_codexTodayTokens = -1;
+    int m_codexTodaySessions = -1;
+    QString m_codexUpdatedAt;
     QFileSystemWatcher m_webcamWatcher;
     QTimer m_webcamDebounce;
     QString m_webcamFile;
@@ -157,6 +179,10 @@ private:
     QVariantList m_navidromeNowPlaying;
     QString m_navidromeHistoryStatus = QStringLiteral("Cronologia in attesa");
     QString m_navidromePlaybackStatus = QStringLiteral("Credenziali Navidrome da configurare");
+    bool m_navidromeHistoryStale = true;
+    bool m_navidromePlaybackStale = true;
+    QString m_navidromeHistoryUpdatedAt;
+    QString m_navidromePlaybackUpdatedAt;
 };
 
 // Only map-specific actions are exposed to the remote MapLibre page.
@@ -166,6 +192,11 @@ public:
     explicit MapBridge(Backend *backend, QObject *parent = nullptr);
     Q_INVOKABLE void selectWebcam(const QString &id);
     Q_INVOKABLE void selectFlight(const QString &hex);
+    Q_INVOKABLE void notifyMapReady();
+    Q_INVOKABLE void notifyWeatherStatus(const QString &status);
+signals:
+    void mapReadyFromPage();
+    void weatherStatusFromPage(const QString &status);
 private:
     Backend *m_backend = nullptr;
 };

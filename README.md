@@ -46,6 +46,8 @@ Le fonti RSS definitive e la lista webcam restano configurabili. La forma della 
 
 Per abilitare la lista webcam di esempio, copiare il file in `~/.config/omarchy-control-room/webcams.json`, abilitarne le voci e sostituire URL e coordinate con fonti HTTPS reali. I tipi `page` e `hls` sono supportati; alcuni provider possono comunque impedire la riproduzione incorporata.
 
+Il player TV parte da Digi24 LIVE; Rai News 24 usa la diretta RaiPlay e BBC News ed Euronews usano le rispettive pagine Live ufficiali YouTube. Qt WebEngine mantiene il proprio profilo cookie persistente e avvia l'audio silenziato. La preferenza locale rifiuta i cookie opzionali quando riconosce il comando del sito; resta disponibile una scorciatoia per aprire la fonte nel browser e riprovare se il caricamento fallisce.
+
 ## Stato
 
 Le fonti si aggiornano in modo indipendente: RSS, record locale Codex, meteo, crypto, azioni, Navidrome e voli hanno stati separati. La mappa mostra la griglia meteo animata come previsione di modello e i voli ADS-B disponibili; le webcam si aggiungono con `webcams.json` e possono sostituire temporaneamente la TV. I canali TV ufficiali sono predisposti, ma la riproduzione effettiva può dipendere da cookie, geoblocchi e policy del sito. Per i mercati azionari serve una chiave Twelve Data; per le riproduzioni Navidrome servono le credenziali locali del server. I limiti osservati e le fonti sono descritti in [`docs/ricerca-fonti.md`](docs/ricerca-fonti.md); l'avanzamento punto per punto è in [`docs/avanzamento.md`](docs/avanzamento.md).
