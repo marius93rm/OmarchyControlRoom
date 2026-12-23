@@ -35,6 +35,7 @@
 - [x] Lettura live del record locale del plugin Codex con limiti, reset e contatori disponibili; i dati assenti restano indicati come non disponibili.
 - [x] Now playing via API Subsonic e cronologia in sola lettura per oggi, ultimi 7 e 30 giorni, con distinti e attività 24h.
 - [x] UI Navidrome distingue le riproduzioni segnalate dal client da una connessione attiva; il protocollo non garantisce sessioni idle o stato play/pause.
+- [ ] Verifica live di `getNowPlaying` in attesa di credenziali Navidrome valide; nel file locale la password è vuota.
 - [x] Dieci orologi con fusi IANA e ora/data locali.
 - [x] Meteo, copertura nuvolosa, alba e tramonto per le dieci città tramite una richiesta Open-Meteo ogni 15 minuti.
 - [x] Prezzi EUR, variazioni 24h e sparkline crypto Binance.
