@@ -1,0 +1,14 @@
+{
+  "webcams": [
+    {
+      "id": "example-camera",
+      "name": "Nome webcam",
+      "latitude": 45.65,
+      "longitude": 25.60,
+      "sourceType": "hls",
+      "url": "https://example.invalid/live.m3u8",
+      "referer": "",
+      "enabled": false
+    }
+  ]
+}

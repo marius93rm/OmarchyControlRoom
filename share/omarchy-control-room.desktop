@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Omarchy Control Room
+Name[it]=Omarchy Control Room
+Comment=Personal live information dashboard
+Comment[it]=Control room personale con informazioni aggiornate
+Exec=omarchy-control-room
+Icon=omarchy-control-room
+Terminal=false
+Categories=Utility;
+StartupNotify=true

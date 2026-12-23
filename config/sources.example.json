@@ -1,0 +1,56 @@
+{
+  "language": "it",
+  "refreshSeconds": {
+    "flights": 30,
+    "nowPlaying": 30,
+    "weather": 1200,
+    "news": 900,
+    "markets": 900,
+    "navidromeStats": 900
+  },
+  "map": {
+    "center": { "latitude": 45.66, "longitude": 25.52 },
+    "initialZoom": 9,
+    "weatherGridColumns": 7,
+    "weatherGridRows": 7,
+    "flightRadiusNauticalMiles": 120
+  },
+  "cities": [
+    { "name": "Los Angeles", "zone": "America/Los_Angeles", "latitude": 34.0522, "longitude": -118.2437 },
+    { "name": "New York", "zone": "America/New_York", "latitude": 40.7128, "longitude": -74.0060 },
+    { "name": "Londra", "zone": "Europe/London", "latitude": 51.5072, "longitude": -0.1276 },
+    { "name": "Parigi", "zone": "Europe/Paris", "latitude": 48.8566, "longitude": 2.3522 },
+    { "name": "Roma", "zone": "Europe/Rome", "latitude": 41.9028, "longitude": 12.4964 },
+    { "name": "Berlino", "zone": "Europe/Berlin", "latitude": 52.5200, "longitude": 13.4050 },
+    { "name": "Budapest", "zone": "Europe/Budapest", "latitude": 47.4979, "longitude": 19.0402 },
+    { "name": "Bucarest", "zone": "Europe/Bucharest", "latitude": 44.4268, "longitude": 26.1025 },
+    { "name": "Mosca", "zone": "Europe/Moscow", "latitude": 55.7558, "longitude": 37.6173 },
+    { "name": "Pechino", "zone": "Asia/Shanghai", "latitude": 39.9042, "longitude": 116.4074 }
+  ],
+  "newsRss": [
+    { "name": "BBC World (test)", "url": "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { "name": "Al Jazeera (test)", "url": "https://www.aljazeera.com/xml/rss/all.xml" }
+  ],
+  "tv": [
+    { "name": "Digi24", "url": "https://www.digi24.ro/live/digi24", "official": true },
+    { "name": "Rai News 24", "url": "https://www.raiplay.it/dirette/rainews24", "official": true },
+    { "name": "BBC News", "url": "https://www.youtube.com/@BBCNews/live", "official": true },
+    { "name": "Euronews", "url": "https://www.euronews.com/live", "official": true }
+  ],
+  "markets": {
+    "crypto": ["BTC/EUR", "ETH/EUR", "LTC/EUR", "SOL/EUR"],
+    "stocks": ["AAPL", "MSFT", "TSLA"],
+    "stocksProvider": "Twelve Data",
+    "twelveDataApiKey": "",
+    "cryptoProvider": "Binance public market data",
+    "currency": "EUR"
+  },
+  "navidrome": {
+    "baseUrl": "http://127.0.0.1:4533",
+    "databasePath": "~/LibreriaMusica/data/navidrome/navidrome.db",
+    "username": "",
+    "password": "",
+    "apiKey": ""
+  },
+  "webcamsFile": "webcams.json"
+}

@@ -1,0 +1,12 @@
+/build/
+/dist/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+/install_manifest.txt
+/config/webcams.json
+/config/sources.json
+/config/secrets.json
+*.log
+*.user
+*.swp

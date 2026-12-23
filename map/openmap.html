@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Omarchy Control Room · OpenMap</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
+  <style>
+    html, body, #map { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: #dce5e1; font-family: sans-serif; }
+    #map-status {
+      position: absolute; z-index: 3; left: 12px; bottom: 10px;
+      padding: 5px 8px; border-radius: 5px; background: rgba(15, 23, 28, .84);
+      color: #eef1f4; font: 10px/1.3 sans-serif; pointer-events: none;
+    }
+    .maplibregl-ctrl-group { border-radius: 6px !important; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="map-status">OpenFreeMap · caricamento mappa vettoriale…</div>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script type="module">
+    import { Map, NavigationControl, ScaleControl } from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
+
+    const empty = { type: 'FeatureCollection', features: [] };
+    let previewMode = false;
+    let mapReady = false;
+    let controlRoomBridge = null;
+    let weatherGrid = [];
+    let weatherFrames = [];
+    let weatherFrameIndex = 0;
+    let weatherFrameLabel = 'METEO · IN ATTESA';
+    let weatherTimer = null;
+    const visible = { weather: true, flights: true, webcams: true };
+    const status = document.getElementById('map-status');
+
+    new QWebChannel(qt.webChannelTransport, channel => {
+      controlRoomBridge = channel.objects.mapBridge;
+    });
+
+    const map = new Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: [25.52, 45.66],
+      zoom: 9,
+      minZoom: 5,
+      maxZoom: 16,
+      maxParallelImageRequests: 4,
+      attributionControl: true,
+      cooperativeGestures: false,
+      renderWorldCopies: false
+    });
+    window.__controlRoomMaplibre = map;
+
+    map.addControl(new NavigationControl({ showCompass: false }), 'bottom-right');
+    map.addControl(new ScaleControl({ maxWidth: 130, unit: 'metric' }), 'bottom-left');
+
+    function featureCollection(items) {
+      return { type: 'FeatureCollection', features: items.map(item => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [item.longitude, item.latitude] },
+        properties: item
+      })) };
+    }
+
+    function demoFeatures() {
+      const cities = [
+        { label: 'BRAȘOV', latitude: 45.658, longitude: 25.601, main: true },
+        { label: 'CODLEA', latitude: 45.697, longitude: 25.447, main: false },
+        { label: 'SĂCELE', latitude: 45.617, longitude: 25.694, main: false },
+        { label: 'SF. GHEORGHE', latitude: 45.868, longitude: 25.792, main: false },
+        { label: 'FĂGĂRAȘ', latitude: 45.8416, longitude: 24.9731, main: false }
+      ];
+      const flights = [
+        { latitude: 45.82, longitude: 24.94, bearing: 28 }, { latitude: 45.72, longitude: 25.88, bearing: -42 },
+        { latitude: 45.51, longitude: 25.78, bearing: 83 }, { latitude: 45.54, longitude: 25.26, bearing: -15 }
+      ];
+      const webcams = [
+        { latitude: 45.69, longitude: 25.51, label: 'DEMO' }, { latitude: 45.62, longitude: 25.71, label: 'DEMO' },
+        { latitude: 45.80, longitude: 25.45, label: 'DEMO' }
+      ];
+      return { cities, flights, webcams };
+    }
+
+    function ensureLayers() {
+      if (map.getSource('demo-cities')) return;
+      map.addSource('demo-cities', { type: 'geojson', data: empty });
+      map.addSource('demo-flights', { type: 'geojson', data: empty });
+      map.addSource('demo-webcams', { type: 'geojson', data: empty });
+      map.addSource('live-webcams', { type: 'geojson', data: empty });
+      map.addSource('live-flights', { type: 'geojson', data: empty });
+      map.addSource('live-weather', { type: 'geojson', data: empty });
+      map.addSource('demo-weather', { type: 'geojson', data: {
+        type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: {
+          type: 'Polygon', coordinates: [[[25.35,45.55],[25.76,45.55],[25.76,45.82],[25.35,45.82],[25.35,45.55]]]
+        }}]
+      }});
+
+      map.addLayer({ id: 'demo-weather-fill', type: 'fill', source: 'demo-weather', paint: {
+        'fill-color': '#70b7d0', 'fill-opacity': 0.16
+      }});
+      map.addLayer({ id: 'live-weather-clouds', type: 'circle', source: 'live-weather', paint: {
+        'circle-radius': 27,
+        'circle-color': ['interpolate', ['linear'], ['coalesce', ['get', 'cloud'], 0], 0, '#78c6da', 100, '#c6d9e8'],
+        'circle-opacity': ['interpolate', ['linear'], ['coalesce', ['get', 'cloud'], 0], 0, 0.12, 100, 0.56],
+        'circle-stroke-width': 0
+      }});
+      map.addLayer({ id: 'live-weather-rain', type: 'circle', source: 'live-weather', filter: ['>', ['coalesce', ['get', 'precipitation'], 0], 0.1], paint: {
+        'circle-radius': 10, 'circle-color': '#48a7ff', 'circle-opacity': 0.72,
+        'circle-stroke-width': 1, 'circle-stroke-color': '#e5f4ff'
+      }});
+      map.addLayer({ id: 'demo-city-dots', type: 'circle', source: 'demo-cities', paint: {
+        'circle-radius': ['case', ['get', 'main'], 6, 4],
+        'circle-color': ['case', ['get', 'main'], '#ffd60a', '#f4f6f2'],
+        'circle-stroke-width': 2, 'circle-stroke-color': '#16232a'
+      }});
+      map.addLayer({ id: 'demo-city-labels', type: 'symbol', source: 'demo-cities', layout: {
+        'text-field': ['get', 'label'], 'text-size': 11, 'text-offset': [0, 1.15], 'text-anchor': 'top',
+        'text-font': ['Noto Sans Regular']
+      }, paint: { 'text-color': '#f4f6f2', 'text-halo-color': '#16232a', 'text-halo-width': 1.4 }});
+      map.addLayer({ id: 'demo-flight-symbols', type: 'symbol', source: 'demo-flights', layout: {
+        'text-field': '▲', 'text-size': 17, 'text-rotate': ['get', 'bearing'], 'text-allow-overlap': true
+      }, paint: { 'text-color': '#ffd60a', 'text-halo-color': '#16232a', 'text-halo-width': 1.2 }});
+      map.addLayer({ id: 'demo-webcam-dots', type: 'circle', source: 'demo-webcams', paint: {
+        'circle-radius': 7, 'circle-color': '#f7768e', 'circle-stroke-width': 2, 'circle-stroke-color': '#f4f6f2'
+      }});
+      map.addLayer({ id: 'demo-webcam-labels', type: 'symbol', source: 'demo-webcams', layout: {
+        'text-field': 'C', 'text-size': 9, 'text-allow-overlap': true
+      }, paint: { 'text-color': '#101318' }});
+      map.addLayer({ id: 'live-flight-symbols', type: 'symbol', source: 'live-flights', layout: {
+        'text-field': '✈', 'text-size': 17, 'text-rotate': ['get', 'track'], 'text-allow-overlap': true
+      }, paint: {
+        'text-color': ['case', ['==', ['get', 'military'], true], '#f7768e', '#ffd60a'],
+        'text-halo-color': '#16232a', 'text-halo-width': 1.4
+      }});
+      map.addLayer({ id: 'live-webcam-dots', type: 'circle', source: 'live-webcams', paint: {
+        'circle-radius': 8, 'circle-color': '#f7768e', 'circle-stroke-width': 2, 'circle-stroke-color': '#f4f6f2'
+      }});
+      map.addLayer({ id: 'live-webcam-labels', type: 'symbol', source: 'live-webcams', layout: {
+        'text-field': 'CAM', 'text-size': 8, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-allow-overlap': true
+      }, paint: { 'text-color': '#f4f6f2', 'text-halo-color': '#16232a', 'text-halo-width': 1.3 }});
+      map.on('click', 'live-webcam-dots', event => {
+        const id = event.features && event.features[0] && event.features[0].properties.id;
+        if (id && controlRoomBridge) controlRoomBridge.selectWebcam(String(id));
+        else status.textContent = 'Collegamento webcam non pronto';
+      });
+      map.on('mouseenter', 'live-webcam-dots', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'live-webcam-dots', () => { map.getCanvas().style.cursor = ''; });
+      map.on('click', 'live-flight-symbols', event => {
+        const hex = event.features && event.features[0] && event.features[0].properties.hex;
+        if (hex && controlRoomBridge) controlRoomBridge.selectFlight(String(hex));
+        else status.textContent = 'Collegamento dettagli volo non pronto';
+      });
+      map.on('mouseenter', 'live-flight-symbols', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'live-flight-symbols', () => { map.getCanvas().style.cursor = ''; });
+      applyLayerVisibility();
+      updatePreviewSources();
+    }
+
+    function applyLayerVisibility() {
+      if (!map.getLayer('demo-weather-fill')) return;
+      const previewVisible = previewMode ? 'visible' : 'none';
+      map.setLayoutProperty('demo-weather-fill', 'visibility', previewMode && visible.weather ? 'visible' : 'none');
+      map.setLayoutProperty('live-weather-clouds', 'visibility', !previewMode && visible.weather ? 'visible' : 'none');
+      map.setLayoutProperty('live-weather-rain', 'visibility', !previewMode && visible.weather ? 'visible' : 'none');
+      map.setLayoutProperty('demo-flight-symbols', 'visibility', previewMode && visible.flights ? 'visible' : 'none');
+      map.setLayoutProperty('demo-webcam-dots', 'visibility', previewMode && visible.webcams ? 'visible' : 'none');
+      map.setLayoutProperty('demo-webcam-labels', 'visibility', previewMode && visible.webcams ? 'visible' : 'none');
+      map.setLayoutProperty('live-webcam-dots', 'visibility', !previewMode && visible.webcams ? 'visible' : 'none');
+      map.setLayoutProperty('live-webcam-labels', 'visibility', !previewMode && visible.webcams ? 'visible' : 'none');
+      map.setLayoutProperty('live-flight-symbols', 'visibility', !previewMode && visible.flights ? 'visible' : 'none');
+      map.setLayoutProperty('demo-city-dots', 'visibility', previewVisible);
+      map.setLayoutProperty('demo-city-labels', 'visibility', previewVisible);
+    }
+
+    function updatePreviewSources() {
+      if (!map.getSource('demo-cities')) return;
+      const data = previewMode ? demoFeatures() : { cities: [], flights: [], webcams: [] };
+      map.getSource('demo-cities').setData(featureCollection(data.cities));
+      map.getSource('demo-flights').setData(featureCollection(data.flights));
+      map.getSource('demo-webcams').setData(featureCollection(data.webcams));
+      applyLayerVisibility();
+    }
+
+    function updateWeatherFrame() {
+      if (!map.getSource('live-weather')) return;
+      const frame = weatherFrames[weatherFrameIndex];
+      if (!frame || !weatherGrid.length) {
+        weatherFrameLabel = 'METEO · GRIGLIA IN ATTESA';
+        map.getSource('live-weather').setData(empty);
+        return;
+      }
+      const features = weatherGrid.map(point => {
+        const cloud = Number(point.cloud && point.cloud[weatherFrameIndex]);
+        const precipitation = Number(point.precipitation && point.precipitation[weatherFrameIndex]);
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [Number(point.longitude), Number(point.latitude)] },
+          properties: {
+            cloud: Number.isFinite(cloud) ? cloud : 0,
+            precipitation: Number.isFinite(precipitation) ? precipitation : 0
+          }
+        };
+      });
+      map.getSource('live-weather').setData({ type: 'FeatureCollection', features });
+      weatherFrameLabel = visible.weather ? 'NUVOLE · ' + frame.label : 'METEO · LIVELLO NASCOSTO';
+      status.textContent = weatherFrameLabel;
+    }
+
+    window.controlRoomMap = {
+      setPreviewMode(enabled) {
+        previewMode = Boolean(enabled);
+        if (mapReady) updatePreviewSources();
+      },
+      setLayer(name, enabled) {
+        if (Object.prototype.hasOwnProperty.call(visible, name)) visible[name] = Boolean(enabled);
+        if (mapReady) applyLayerVisibility();
+      },
+      setWebcams(items) {
+        if (!map.getSource('live-webcams')) return;
+        const webcams = Array.isArray(items) ? items.filter(item => Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))) : [];
+        map.getSource('live-webcams').setData(featureCollection(webcams));
+        applyLayerVisibility();
+      },
+      setFlights(items) {
+        if (!map.getSource('live-flights')) return;
+        const flights = Array.isArray(items) ? items.filter(item => Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))) : [];
+        map.getSource('live-flights').setData(featureCollection(flights));
+        applyLayerVisibility();
+      },
+      setWeatherGrid(points, times) {
+        weatherGrid = Array.isArray(points) ? points : [];
+        weatherFrames = Array.isArray(times) ? times : [];
+        const current = weatherFrames.findIndex(frame => Number(frame.offsetHours) === 0);
+        weatherFrameIndex = current >= 0 ? current : 0;
+        updateWeatherFrame();
+        if (weatherTimer) clearInterval(weatherTimer);
+        if (weatherFrames.length > 1) {
+          weatherTimer = setInterval(() => {
+            weatherFrameIndex = (weatherFrameIndex + 1) % weatherFrames.length;
+            updateWeatherFrame();
+          }, 6000);
+        }
+      },
+      weatherStatus() { return weatherFrameLabel; },
+      setStatus(message) { status.textContent = String(message); },
+      ready() { return mapReady; }
+    };
+
+    map.on('load', () => {
+      try {
+        ensureLayers();
+        mapReady = true;
+        status.textContent = 'OpenStreetMap · mappa pronta';
+        map.resize();
+      } catch (error) {
+        status.textContent = 'Errore livelli mappa · ' + String(error.message || error).slice(0, 100);
+      }
+    });
+    map.on('error', event => {
+      const message = event && event.error && event.error.message;
+      if (message) status.textContent = 'Mappa: ' + message.slice(0, 100);
+    });
+    map.on('webglcontextlost', () => { status.textContent = 'Rendering mappa interrotto · riavvia l’app'; });
+    window.addEventListener('error', event => {
+      status.textContent = 'Errore JavaScript mappa · ' + String(event.message || 'risorsa non caricata').slice(0, 100);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="PanelFrame.qml">PanelFrame.qml</file>
+        <file alias="MapPreview.qml">MapPreview.qml</file>
+        <file alias="ClockStrip.qml">ClockStrip.qml</file>
+        <file alias="MapLayerButton.qml">MapLayerButton.qml</file>
+        <file alias="Sparkline.qml">Sparkline.qml</file>
+        <file alias="TvPlayer.qml">TvPlayer.qml</file>
+        <file alias="map/openmap.html">../map/openmap.html</file>
+        <file alias="config/webcams.example.json">../config/webcams.example.json</file>
+        <file alias="player/hls.html">../player/hls.html</file>
+        <file alias="omarchy-control-room.svg">../share/omarchy-control-room.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/it.json">i18n/it.json</file>
+    </qresource>
+</RCC>
