@@ -24,9 +24,18 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     // qmllint enable missing-property
     property string selectedChannel: "Digi24"
-    property bool helpVisible: false
+    property bool playerFullscreen: false
+    property int selectedPlayerSource: 0
     property int navidromePeriod: 0
     readonly property real sidePanelWidth: Math.max(390, Math.min(520, 390 + (win.width - 1600) * 0.13))
+    readonly property var playerSources: [
+        { label: qsTr("Diretta · Digi24"), channel: "Digi24" },
+        { label: qsTr("Diretta · Rai News 24"), channel: "Rai News 24" },
+        { label: qsTr("Diretta · BBC News"), channel: "BBC News" },
+        { label: qsTr("Diretta · Euronews"), channel: "Euronews" }
+    ].concat(backend.webcams.map(function(webcam) {
+        return { label: qsTr("Webcam · %1").arg(webcam.name), webcamId: webcam.id }
+    }))
     readonly property var previewCodexLimits: [
         { label: qsTr("Finestra breve"), percent: 38, resetsAt: "" },
         { label: qsTr("Finestra settimanale"), percent: 61, resetsAt: "" }
@@ -42,8 +51,9 @@ ApplicationWindow {
 
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.toggleAudio() }
     Shortcut { sequence: "M"; onActivated: backend.toggleAudio() }
+    Shortcut { sequence: "F11"; onActivated: win.playerFullscreen = !win.playerFullscreen }
+    Shortcut { sequence: "Escape"; enabled: win.playerFullscreen; onActivated: win.playerFullscreen = false }
 
     function formatCodexReset(value) {
         if (!value)
@@ -56,6 +66,13 @@ ApplicationWindow {
 
     function formatCodexCount(value) {
         return value < 0 ? "—" : Number(value).toLocaleString(Qt.locale())
+    }
+
+    function newsMonogram(source) {
+        const words = String(source || qsTr("Notizie")).trim().split(/\s+/)
+        if (words.length > 1)
+            return words.map(function(word) { return word.charAt(0) }).join("").slice(0, 2).toUpperCase()
+        return words[0].slice(0, 3).toUpperCase()
     }
 
     function formatMarketPrice(value) {
@@ -115,45 +132,64 @@ ApplicationWindow {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 15
-            spacing: 9
+            anchors.margins: theme.metrics.outerMargin
+            spacing: theme.metrics.panelGap
 
             Rectangle {
+                visible: !win.playerFullscreen
                 Layout.fillWidth: true
-                Layout.preferredHeight: 43
+                Layout.preferredHeight: theme.metrics.headerHeight
                 color: "transparent"
 
                 RowLayout {
                     anchors.fill: parent
-                    spacing: 12
+                    spacing: theme.metrics.spaceLg
                     Rectangle {
-                        Layout.preferredWidth: 34
-                        Layout.preferredHeight: 34
-                        radius: 17
+                        Layout.preferredWidth: theme.metrics.headerMarkSize
+                        Layout.preferredHeight: theme.metrics.headerMarkSize
+                        radius: theme.metrics.headerMarkSize / 2
                         color: theme.accent
-                        Label { anchors.centerIn: parent; text: "◎"; color: theme.accentForeground; font.pixelSize: Math.round(22 * theme.textSize / 10); font.bold: true }
+                        Label { anchors.centerIn: parent; text: "◎"; color: theme.accentForeground; font.pixelSize: Math.round(25 * theme.textSize / 10); font.bold: true }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 0
-                        Label { text: qsTr("OMARCHY CONTROL ROOM"); color: theme.foreground; font.pixelSize: Math.round(16 * theme.textSize / 10); font.weight: Font.Black; font.letterSpacing: 1.4 }
-                        Label { text: qsTr("PERSONAL SITUATION BOARD  /  ROMANIA · BRAȘOV"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10); font.letterSpacing: 1.2 }
+                        spacing: theme.metrics.spaceHairline
+                        Label { text: qsTr("OMARCHY CONTROL ROOM"); color: theme.foreground; font.pixelSize: Math.round(19 * theme.textSize / 10); font.weight: Font.Black; font.letterSpacing: 0.7 }
+                        Label { text: qsTr("QUADRO PERSONALE · ROMANIA · BRAȘOV / CODLEA"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10); font.letterSpacing: 0.45 }
                     }
-                    Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 28; color: theme.colors.selection }
+                    Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: theme.metrics.panelHeaderHeight; color: theme.colors.selection }
                     Rectangle {
-                        Layout.preferredWidth: 8
-                        Layout.preferredHeight: 8
-                        radius: 4
-                        color: backend.previewMode ? theme.colors.yellow : theme.colors.muted
+                        Layout.preferredWidth: theme.metrics.spaceXs
+                        Layout.preferredHeight: theme.metrics.spaceXs
+                        radius: theme.metrics.spaceXs
+                        color: backend.previewMode ? theme.colors.muted : theme.accent
                     }
                     Label {
-                        text: backend.previewMode ? qsTr("ANTEPRIMA · DATI NON REALI") : qsTr("FONTI INDIPENDENTI · STATO PER PANNELLO")
-                        color: backend.previewMode ? theme.colors.yellow : theme.colors.muted
-                        font.pixelSize: Math.round(10 * theme.textSize / 10)
+                        text: backend.previewMode ? qsTr("ANTEPRIMA · DATI FITTIZI") : qsTr("MONITORAGGIO PERSONALE")
+                        color: theme.colors.muted
+                        font.pixelSize: Math.round(11 * theme.textSize / 10)
                         font.weight: Font.DemiBold
-                        font.letterSpacing: 0.55
+                        font.letterSpacing: 0.2
                     }
-                    Label { text: "?"; color: theme.accent; font.pixelSize: Math.round(16 * theme.textSize / 10); font.bold: true; padding: 8 }
+                    ToolButton {
+                        id: helpButton
+                        Layout.preferredWidth: theme.metrics.headerMarkSize
+                        Layout.preferredHeight: theme.metrics.headerMarkSize
+                        text: "?"
+                        font.pixelSize: Math.round(17 * theme.textSize / 10)
+                        font.bold: true
+                        focusPolicy: Qt.StrongFocus
+                        Accessible.name: qsTr("SCORCIATOIE")
+                        ToolTip.visible: hovered || activeFocus
+                        ToolTip.text: qsTr("SCORCIATOIE")
+                        background: Rectangle {
+                            radius: theme.metrics.radiusMedium
+                            color: helpButton.hovered || helpButton.activeFocus ? theme.colors.selection : "transparent"
+                            border.color: helpButton.activeFocus ? theme.accent : "transparent"
+                            border.width: helpButton.activeFocus ? 2 : 0
+                        }
+                        onClicked: help.open()
+                    }
                 }
             }
 
@@ -161,25 +197,49 @@ ApplicationWindow {
                 id: mainContent
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 10
+                spacing: theme.metrics.panelGap
 
                 ColumnLayout {
-                    Layout.preferredWidth: win.sidePanelWidth
-                    Layout.maximumWidth: win.sidePanelWidth
-                    Layout.minimumWidth: win.sidePanelWidth
+                    Layout.fillWidth: win.playerFullscreen
+                    Layout.preferredWidth: win.playerFullscreen ? mainContent.width : win.sidePanelWidth
+                    Layout.maximumWidth: win.playerFullscreen ? mainContent.width : win.sidePanelWidth
+                    Layout.minimumWidth: win.playerFullscreen ? mainContent.width : win.sidePanelWidth
                     Layout.fillHeight: true
-                    spacing: 10
+                    spacing: theme.metrics.panelGap
 
                     PanelFrame {
                         id: newsPanel
+                        visible: !win.playerFullscreen
                         title: qsTr("NOTIZIE RSS")
                         status: backend.previewMode ? qsTr("RSS · FEED DI PROVA") : backend.newsStatus
-                        statusColor: backend.previewMode ? theme.colors.yellow
+                        statusColor: backend.previewMode ? theme.colors.muted
                             : backend.newsStatus.startsWith(qsTr("RSS aggiornati")) ? theme.colors.green
                             : backend.newsStatus.startsWith(qsTr("RSS non disponibile")) ? theme.colors.red : theme.colors.yellow
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 7
+
+                        Flow {
+                            visible: !backend.previewMode && backend.newsFeedStatuses.length > 0
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: implicitHeight
+                            spacing: theme.metrics.spaceXs
+                            Repeater {
+                                model: backend.newsFeedStatuses
+                                delegate: Label {
+                                    required property var modelData
+                                    text: modelData.name + " · "
+                                        + (modelData.state === "ok" ? qsTr("OK")
+                                            : modelData.state === "error" ? qsTr("ERRORE") : qsTr("IN ATTESA"))
+                                        + " · " + modelData.updatedAt
+                                    color: modelData.state === "ok" ? theme.colors.green
+                                        : modelData.state === "error" ? theme.colors.red : theme.colors.yellow
+                                    font.pixelSize: Math.round(10 * theme.textSize / 10)
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
 
                         ListView {
                             id: newsList
@@ -187,63 +247,78 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            spacing: 2
+                            spacing: theme.metrics.spaceMicro
                             model: backend.previewMode ? win.previewNews : backend.newsItems
                             ScrollBar.vertical: ScrollBar {
                                 policy: ScrollBar.AsNeeded
                                 Material.roundedScale: theme.radius
                             }
                             delegate: Item {
+                                id: newsItemDelegate
                                 required property var modelData
                                 width: ListView.view.width
-                                height: 77
+                                height: theme.metrics.newsRowHeight
+                                activeFocusOnTab: !!modelData.link
+                                Accessible.role: Accessible.Link
+                                Accessible.name: modelData.title
+                                Accessible.description: [modelData.source, modelData.time || qsTr("Data N/D")].join(" · ")
+                                Accessible.focusable: !!modelData.link
+                                Accessible.ignored: !modelData.link
+                                Accessible.onPressAction: if (modelData.link) backend.openArticle(modelData.link)
+                                Keys.onPressed: function(event) {
+                                    if (modelData.link && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                        backend.openArticle(modelData.link)
+                                        event.accepted = true
+                                    }
+                                }
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    spacing: 10
+                                    anchors.margins: theme.metrics.spaceXs
+                                    spacing: theme.metrics.panelGap
                                     Rectangle {
-                                        Layout.preferredWidth: 78
+                                        Layout.preferredWidth: theme.metrics.newsThumbnailWidth
                                         Layout.fillHeight: true
-                                        radius: Math.min(theme.radius, 6)
+                                        radius: theme.metrics.radiusSmall
                                         color: theme.colors.selection
                                         clip: true
                                         visible: newsImage.status !== Image.Ready
                                         Label {
                                             anchors.centerIn: parent
-                                            text: newsImage.status === Image.Loading ? "…" : qsTr("IMG")
-                                            color: theme.colors.muted
-                                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                                            text: newsImage.status === Image.Loading ? "…" : win.newsMonogram(modelData.source)
+                                            color: theme.accent
+                                            font.pixelSize: Math.round(14 * theme.textSize / 10)
+                                            font.family: "monospace"
                                             font.bold: true
                                         }
                                     }
                                     Image {
                                         id: newsImage
-                                        Layout.preferredWidth: 78
+                                        Layout.preferredWidth: theme.metrics.newsThumbnailWidth
                                         Layout.fillHeight: true
-                                        visible: status === Image.Ready
+                                        opacity: status === Image.Ready ? 1 : 0
                                         source: modelData.imageUrl || ""
                                         asynchronous: true
                                         cache: true
                                         fillMode: Image.PreserveAspectCrop
-                                        sourceSize.width: 156
-                                        sourceSize.height: 154
+                                        sourceSize.width: theme.metrics.newsThumbnailWidth * 2
+                                        sourceSize.height: theme.metrics.newsThumbnailWidth * 2
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        spacing: 3
+                                        spacing: theme.metrics.spaceXs
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            Label { text: modelData.source; color: theme.accent; font.pixelSize: Math.round(9 * theme.textSize / 10); font.weight: Font.Bold; elide: Text.ElideRight }
+                                            Label { text: modelData.source; color: theme.accent; font.pixelSize: Math.round(10 * theme.textSize / 10); font.weight: Font.Bold; elide: Text.ElideRight }
                                             Item { Layout.fillWidth: true }
-                                            Label { text: modelData.time || qsTr("Data N/D"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10); font.family: "monospace" }
+                                            Label { text: modelData.time || qsTr("Data N/D"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10); font.family: "monospace" }
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
                                             text: modelData.title
                                             color: theme.foreground
-                                            font.pixelSize: Math.round(12 * theme.textSize / 10)
+                                            font.pixelSize: Math.round(13 * theme.textSize / 10)
                                             wrapMode: Text.WordWrap
                                             elide: Text.ElideRight
                                             maximumLineCount: 2
@@ -251,6 +326,14 @@ ApplicationWindow {
                                     }
                                 }
                                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.colors.selection; opacity: 0.55 }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: newsItemDelegate.activeFocus
+                                    color: "transparent"
+                                    border.color: theme.accent
+                                    border.width: 2
+                                    radius: theme.metrics.radiusSmall
+                                }
                                 HoverHandler {
                                     cursorShape: modelData.link ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 }
@@ -267,7 +350,7 @@ ApplicationWindow {
                             visible: !backend.previewMode && newsList.count === 0
                             text: backend.newsStatus
                             color: theme.colors.muted
-                            font.pixelSize: Math.round(12 * theme.textSize / 10)
+                            font.pixelSize: Math.round(13 * theme.textSize / 10)
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             wrapMode: Text.WordWrap
@@ -276,9 +359,9 @@ ApplicationWindow {
 
                     PanelFrame {
                         id: tvPanel
-                        title: qsTr("LIVE NEWS TV")
+                        title: qsTr("DIRETTE · TV E WEBCAM")
                         status: tvPlayer.status
-                        statusColor: tvPlayer.pageFailed ? theme.colors.red : tvPlayer.webcamActive ? theme.accent : theme.colors.yellow
+                        statusColor: backend.previewMode ? theme.colors.muted : tvPlayer.pageFailed ? theme.colors.red : tvPlayer.webcamActive ? theme.accent : theme.colors.yellow
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 4
@@ -292,36 +375,63 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 32
-                            spacing: 7
+                            Layout.preferredHeight: theme.metrics.controlHeight
+                            spacing: theme.metrics.spaceSm
                             ComboBox {
                                 id: channelSelector
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 31
-                                model: ["Digi24", "Rai News 24", "BBC News", "Euronews"]
-                                currentIndex: 0
-                                font.pixelSize: Math.round(11 * theme.textSize / 10)
+                                Layout.preferredHeight: theme.metrics.controlHeight
+                                model: win.playerSources
+                                textRole: "label"
+                                currentIndex: win.selectedPlayerSource
+                                font.pixelSize: Math.round(12 * theme.textSize / 10)
                                 Material.roundedScale: theme.radius
-                                onActivated: win.selectedChannel = currentText
-                            }
-                            Button {
-                                visible: tvPlayer.webcamActive
-                                Layout.preferredWidth: 90
-                                Layout.preferredHeight: 31
-                                text: qsTr("TORNA TV")
-                                font.pixelSize: Math.round(10 * theme.textSize / 10)
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
-                                onClicked: tvPlayer.returnToChannel()
+                                onActivated: function(index) {
+                                    win.selectedPlayerSource = index
+                                    const source = win.playerSources[index]
+                                    if (source.webcamId) {
+                                        backend.selectWebcam(source.webcamId)
+                                    } else {
+                                        win.selectedChannel = source.channel
+                                        tvPlayer.returnToChannel()
+                                    }
+                                }
                             }
                             Button {
                                 id: audioButton
-                                Layout.preferredWidth: 96
-                                Layout.preferredHeight: 31
-                                text: backend.audioMuted ? qsTr("AUDIO OFF") : qsTr("AUDIO ON")
-                                focusPolicy: Qt.NoFocus
+                                Layout.preferredWidth: 108
+                                Layout.preferredHeight: theme.metrics.controlHeight
+                                text: backend.audioMuted ? qsTr("MUTO") : qsTr("SONORO")
+                                focusPolicy: Qt.StrongFocus
+                                Accessible.name: backend.audioMuted ? qsTr("MUTO") : qsTr("SONORO")
                                 Material.roundedScale: theme.radius
+                                background: Rectangle {
+                                    radius: theme.metrics.radiusSmall
+                                    color: audioButton.down ? Qt.darker(theme.colors.selection, 1.08) : theme.colors.selection
+                                    border.color: audioButton.activeFocus ? theme.accent : theme.colors.selection
+                                    border.width: audioButton.activeFocus ? 2 : 1
+                                }
+                                ToolTip.visible: hovered || activeFocus
+                                ToolTip.text: backend.audioMuted ? qsTr("Attiva l'audio") : qsTr("Disattiva l'audio")
                                 onClicked: backend.toggleAudio()
+                            }
+                            ToolButton {
+                                id: fullscreenButton
+                                Layout.preferredWidth: theme.metrics.controlHeight
+                                Layout.preferredHeight: theme.metrics.controlHeight
+                                text: win.playerFullscreen ? "⤢" : "⛶"
+                                font.pixelSize: Math.round(17 * theme.textSize / 10)
+                                focusPolicy: Qt.StrongFocus
+                                Accessible.name: win.playerFullscreen ? qsTr("Esci dallo schermo intero") : qsTr("Schermo intero video")
+                                ToolTip.visible: hovered || activeFocus
+                                ToolTip.text: win.playerFullscreen ? qsTr("Esci dallo schermo intero") : qsTr("Schermo intero video")
+                                background: Rectangle {
+                                    radius: theme.metrics.radiusSmall
+                                    color: fullscreenButton.hovered || fullscreenButton.activeFocus ? theme.colors.selection : "transparent"
+                                    border.color: fullscreenButton.activeFocus ? theme.accent : "transparent"
+                                    border.width: fullscreenButton.activeFocus ? 2 : 0
+                                }
+                                onClicked: win.playerFullscreen = !win.playerFullscreen
                             }
                         }
                     }
@@ -329,78 +439,94 @@ ApplicationWindow {
 
                 MapPreview {
                     id: mapPanel
+                    visible: !win.playerFullscreen
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
 
                 ColumnLayout {
+                    visible: !win.playerFullscreen
                     Layout.preferredWidth: win.sidePanelWidth
                     Layout.maximumWidth: win.sidePanelWidth
                     Layout.minimumWidth: win.sidePanelWidth
                     Layout.fillHeight: true
-                    spacing: 10
+                    spacing: theme.metrics.panelGap
 
                     PanelFrame {
                         title: qsTr("CODEX · CONSUMI")
                         status: backend.previewMode ? qsTr("ESEMPIO") : backend.codexStatus
-                        statusColor: backend.previewMode ? theme.colors.yellow : backend.codexStale ? theme.colors.yellow : theme.colors.green
+                        statusColor: backend.previewMode ? theme.colors.muted : backend.codexStale ? theme.colors.yellow : theme.colors.green
                         compact: true
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredHeight: 3
+                        Layout.preferredHeight: win.height <= 1000 ? 4 : 3
 
-                        Label {
-                            visible: backend.previewMode
-                            text: backend.previewMode ? qsTr("Valori dimostrativi · record locale Omarchy") : backend.codexStatus
-                            color: backend.codexStale && !backend.previewMode ? theme.colors.yellow : theme.colors.muted
-                            font.pixelSize: Math.round(10 * theme.textSize / 10)
-                            wrapMode: Text.WordWrap
+                        RowLayout {
                             Layout.fillWidth: true
+                            ToolButton {
+                                id: codexRefreshButton
+                                visible: !backend.previewMode
+                                Layout.preferredWidth: theme.metrics.controlHeightCompact
+                                Layout.preferredHeight: theme.metrics.controlHeightCompact
+                                text: "↻"
+                                focusPolicy: Qt.StrongFocus
+                                Accessible.name: qsTr("Aggiorna consumi Codex")
+                                ToolTip.visible: hovered || activeFocus
+                                ToolTip.text: qsTr("Aggiorna consumi Codex")
+                                background: Rectangle {
+                                    radius: theme.metrics.radiusSmall
+                                    color: codexRefreshButton.hovered || codexRefreshButton.activeFocus ? theme.colors.selection : "transparent"
+                                    border.color: codexRefreshButton.activeFocus ? theme.accent : "transparent"
+                                    border.width: codexRefreshButton.activeFocus ? 2 : 0
+                                }
+                                onClicked: backend.refreshCodex()
+                            }
                         }
                         Repeater {
                             model: backend.previewMode ? win.previewCodexLimits : backend.codexLimits
                             delegate: ColumnLayout {
                                 required property var modelData
                                 Layout.fillWidth: true
-                                spacing: 4
+                                spacing: theme.metrics.spaceXs
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    Label { Layout.fillWidth: true; text: modelData.label; color: theme.foreground; font.pixelSize: Math.round(11 * theme.textSize / 10); elide: Text.ElideRight }
+                                    Label { Layout.fillWidth: true; text: modelData.resetsAt ? modelData.label + " · " + win.formatCodexReset(modelData.resetsAt) : modelData.label; color: theme.foreground; font.pixelSize: Math.round(11 * theme.textSize / 10); elide: Text.ElideRight }
                                     Label { text: modelData.percent >= 0 ? Math.round(modelData.percent) + " %" : "—"; color: theme.accent; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace"; font.bold: true }
                                 }
                                 ProgressBar { Layout.fillWidth: true; visible: modelData.percent >= 0; value: Math.max(0, Math.min(1, modelData.percent / 100)); from: 0; to: 1; Material.accent: theme.accent; Material.roundedScale: theme.radius }
-                                Label { text: win.formatCodexReset(modelData.resetsAt); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10) }
                             }
                         }
                         Label {
                             visible: !backend.previewMode && backend.codexLimits.length === 0
                             text: backend.codexStatus
                             color: theme.colors.muted
-                            font.pixelSize: Math.round(10 * theme.textSize / 10)
+                            font.pixelSize: Math.round(11 * theme.textSize / 10)
                             Layout.fillWidth: true
                         }
                         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.colors.selection; opacity: 0.6 }
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { Layout.fillWidth: true; text: qsTr("Prompt · oggi"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                            Label { text: win.formatCodexCount(backend.previewMode ? 42 : backend.codexTodayPrompts); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label { Layout.fillWidth: true; text: qsTr("Token · oggi"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                            Label { text: win.formatCodexCount(backend.previewMode ? 123456 : backend.codexTodayTokens); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label { Layout.fillWidth: true; text: qsTr("Sessioni · oggi"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                            Label { text: win.formatCodexCount(backend.previewMode ? 8 : backend.codexTodaySessions); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
+                            spacing: theme.metrics.spaceSm
+                            Repeater {
+                                model: [
+                                    { label: qsTr("Prompt · oggi"), value: win.formatCodexCount(backend.previewMode ? 42 : backend.codexTodayPrompts) },
+                                    { label: qsTr("Token · oggi"), value: win.formatCodexCount(backend.previewMode ? 123456 : backend.codexTodayTokens) },
+                                    { label: qsTr("Sessioni · oggi"), value: win.formatCodexCount(backend.previewMode ? 8 : backend.codexTodaySessions) }
+                                ]
+                                delegate: MetricCell {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    label: modelData.label
+                                    value: modelData.value
+                                }
+                            }
                         }
                     }
 
                     PanelFrame {
-                        title: qsTr("NAVIDROME · LISTENING")
+                        title: qsTr("NAVIDROME · ASCOLTI")
                         status: backend.previewMode ? qsTr("DEMO") : backend.navidromeHistoryStatus
-                        statusColor: backend.previewMode ? theme.colors.green : backend.navidromeHistoryStale ? theme.colors.yellow : theme.colors.green
+                        statusColor: backend.previewMode ? theme.colors.muted : backend.navidromeHistoryStale ? theme.colors.yellow : theme.colors.green
                         compact: true
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -412,39 +538,39 @@ ApplicationWindow {
                             color: backend.previewMode ? theme.colors.green
                                 : backend.navidromePlaybackStale ? theme.colors.yellow
                                 : backend.navidromeNowPlaying.length > 0 ? theme.colors.green : theme.colors.muted
-                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                            font.pixelSize: Math.round(10 * theme.textSize / 10)
                             elide: Text.ElideRight
                         }
                         ListView {
                             id: nowPlayingList
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(backend.navidromeNowPlaying.length, 2) * 42
-                                + Math.max(0, Math.min(backend.navidromeNowPlaying.length, 2) - 1) * 3
+                            Layout.preferredHeight: Math.min(backend.navidromeNowPlaying.length, 2) * (win.height <= 1000 ? 36 : 42)
+                                + Math.max(0, Math.min(backend.navidromeNowPlaying.length, 2) - 1) * theme.metrics.spaceXs
                             visible: backend.navidromeNowPlaying.length > 0
                             interactive: backend.navidromeNowPlaying.length > 2
                             clip: true
-                            spacing: 3
+                            spacing: theme.metrics.spaceXs
                             model: backend.navidromeNowPlaying
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: Rectangle {
                                 required property var modelData
                                 width: ListView.view.width
-                                height: 42
-                                radius: 5
+                                height: win.height <= 1000 ? 36 : 42
+                                radius: theme.metrics.radiusSmall
                                 color: theme.colors.selection
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.margins: 7
-                                    spacing: 8
+                                    anchors.margins: theme.metrics.spaceTight
+                                    spacing: theme.metrics.spaceSm
                                     Label { text: "♪"; color: theme.accent; font.pixelSize: Math.round(19 * theme.textSize / 10) }
                                     ColumnLayout {
                                         Layout.fillWidth: true
-                                        spacing: 1
+                                        spacing: theme.metrics.spaceHairline
                                         Label {
                                             Layout.fillWidth: true
                                             text: modelData.title || qsTr("Brano senza titolo")
                                             color: theme.foreground
-                                            font.pixelSize: Math.round(10 * theme.textSize / 10)
+                                            font.pixelSize: Math.round(11 * theme.textSize / 10)
                                             font.bold: true
                                             elide: Text.ElideRight
                                         }
@@ -454,7 +580,7 @@ ApplicationWindow {
                                                   modelData.minutesAgo >= 0 ? qsTr("%1 min fa").arg(modelData.minutesAgo) : ""]
                                                   .filter(function (value) { return value && value.length > 0 }).join(" · ")
                                             color: theme.colors.muted
-                                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                                            font.pixelSize: Math.round(10 * theme.textSize / 10)
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -468,56 +594,67 @@ ApplicationWindow {
                                 : backend.navidromePlaybackStale ? backend.navidromePlaybackStatus
                                 : qsTr("Nessun brano segnalato dal client")
                             color: backend.navidromePlaybackStale && !backend.previewMode ? theme.colors.yellow : theme.colors.muted
-                            font.pixelSize: Math.round(10 * theme.textSize / 10)
+                            font.pixelSize: Math.round(11 * theme.textSize / 10)
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 4
-                            Repeater {
-                                model: [qsTr("OGGI"), qsTr("7 GIORNI"), qsTr("30 GIORNI")]
-                                delegate: Button {
-                                    required property string modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 26
-                                    text: modelData
-                                    font.pixelSize: Math.round(9 * theme.textSize / 10)
-                                    focusPolicy: Qt.NoFocus
-                                    Material.roundedScale: theme.radius
-                                    highlighted: win.navidromePeriod === index
-                                    onClicked: win.navidromePeriod = index
-                                }
+                            spacing: theme.metrics.spaceXs
+                            SegmentedSelector {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: win.height <= 1000
+                                    ? theme.metrics.controlHeightCompact : theme.metrics.controlHeightSmall
+                                options: [qsTr("OGGI"), qsTr("7 GIORNI"), qsTr("30 GIORNI")]
+                                currentIndex: win.navidromePeriod
+                                accessibleName: qsTr("Periodo ascolti")
+                                onSelectionChanged: function(index) { win.navidromePeriod = index }
                             }
                             Button {
-                                Layout.preferredWidth: 35
-                                Layout.preferredHeight: 26
+                                id: navidromeRefreshButton
+                                Layout.preferredWidth: win.height <= 1000
+                                    ? theme.metrics.controlHeightCompact : theme.metrics.controlHeightSmall
+                                Layout.preferredHeight: win.height <= 1000
+                                    ? theme.metrics.controlHeightCompact : theme.metrics.controlHeightSmall
                                 text: "↻"
-                                font.pixelSize: Math.round(15 * theme.textSize / 10)
-                                focusPolicy: Qt.NoFocus
-                                ToolTip.visible: hovered
+                                padding: 0
+                                font.pixelSize: Math.round(13 * theme.textSize / 10)
+                                focusPolicy: Qt.StrongFocus
+                                Accessible.name: qsTr("Aggiorna Navidrome")
+                                ToolTip.visible: hovered || activeFocus
                                 ToolTip.text: qsTr("Aggiorna Navidrome")
+                                background: Rectangle {
+                                    radius: theme.metrics.radiusSmall
+                                    color: navidromeRefreshButton.down ? theme.colors.selection : "transparent"
+                                    border.color: navidromeRefreshButton.activeFocus ? theme.accent : theme.colors.selection
+                                    border.width: navidromeRefreshButton.activeFocus ? 2 : 1
+                                }
                                 onClicked: { backend.refreshNavidromeHistory(); backend.refreshNavidromePlayback() }
                             }
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { Layout.fillWidth: true; text: qsTr("Ascolti registrati"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                            Label { text: win.navidromeCount(win.navidromePeriodKey(false)); color: theme.foreground; font.pixelSize: Math.round(16 * theme.textSize / 10); font.family: "monospace"; font.bold: true }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Label { Layout.fillWidth: true; text: qsTr("Brani distinti"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                            Label { text: win.navidromeCount(win.navidromePeriodKey(true)); color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.family: "monospace" }
+                            spacing: theme.metrics.spaceSm
+                            MetricCell {
+                                Layout.fillWidth: true
+                                label: qsTr("Ascolti registrati")
+                                value: win.navidromeCount(win.navidromePeriodKey(false))
+                                valueSize: 15
+                                emphasized: true
+                            }
+                            MetricCell {
+                                Layout.fillWidth: true
+                                label: qsTr("Brani distinti")
+                                value: win.navidromeCount(win.navidromePeriodKey(true))
+                            }
                         }
                         Item {
                             id: activityStrip
-                            visible: backend.previewMode || backend.navidromeStats.activityAvailable === true
+                            visible: win.height > 1000 && (backend.previewMode || backend.navidromeStats.activityAvailable === true)
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 34
+                            Layout.preferredHeight: win.height <= 1000 ? 16 : theme.metrics.controlHeight
                             property int peak: win.navidromeActivityMax()
                             RowLayout {
                                 anchors.fill: parent
-                                spacing: 6
+                                spacing: theme.metrics.spaceSm
                                 Item {
                                     id: activityBars
                                     Layout.fillWidth: true
@@ -532,7 +669,7 @@ ApplicationWindow {
                                             height: barHeight
                                             x: index * (width + 2)
                                             y: activityBars.height - height
-                                            radius: 2
+                                            radius: theme.metrics.spaceMicro
                                             color: Number(modelData.count) > 0 ? theme.accent : theme.colors.selection
                                             HoverHandler { id: barHover }
                                             ToolTip.visible: barHover.hovered
@@ -540,22 +677,22 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                                Label { text: qsTr("24H"); color: theme.colors.muted; font.pixelSize: Math.round(8 * theme.textSize / 10) }
+                                Label { text: qsTr("24H"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10) }
                             }
                         }
                         Label {
-                            visible: !backend.previewMode && backend.navidromeStats.activityAvailable !== true
+                            visible: win.height > 1000 && !backend.previewMode && backend.navidromeStats.activityAvailable !== true
                             Layout.fillWidth: true
                             text: qsTr("Attività 24h non disponibile")
                             color: theme.colors.muted
-                            font.pixelSize: Math.round(9 * theme.textSize / 10)
+                            font.pixelSize: Math.round(10 * theme.textSize / 10)
                         }
                     }
 
                     PanelFrame {
                         title: qsTr("MERCATI · EUR")
                         status: backend.previewMode ? qsTr("ESEMPIO") : backend.marketStatus
-                        statusColor: backend.previewMode ? theme.colors.yellow : backend.marketStatus.startsWith(qsTr("Crypto aggiornate")) ? theme.colors.green : theme.colors.yellow
+                        statusColor: backend.previewMode ? theme.colors.muted : backend.marketStatus.startsWith(qsTr("Crypto aggiornate")) ? theme.colors.green : theme.colors.yellow
                         compact: true
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -563,40 +700,57 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { text: qsTr("CRYPTO · 24H"); color: theme.accent; font.pixelSize: Math.round(9 * theme.textSize / 10); font.bold: true }
+                            Label { text: qsTr("CRYPTO · 24H"); color: theme.accent; font.pixelSize: Math.round(10 * theme.textSize / 10); font.bold: true }
                             Item { Layout.fillWidth: true }
-                            Label { text: qsTr("AZIONI · SEDUTA"); color: theme.colors.muted; font.pixelSize: Math.round(9 * theme.textSize / 10) }
+                            Label { text: qsTr("AZIONI · SEDUTA"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
                         }
-                        Repeater {
+                        ListView {
+                            id: marketList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            activeFocusOnTab: true
+                            Accessible.name: qsTr("Quotazioni di mercato")
+                            clip: true
                             model: backend.markets
+                            spacing: theme.metrics.spaceXs
+                            highlightFollowsCurrentItem: true
+                            highlightMoveDuration: 120
+                            highlight: Rectangle {
+                                visible: marketList.activeFocus
+                                color: "transparent"
+                                border.color: theme.accent
+                                border.width: 2
+                                radius: theme.metrics.radiusSmall
+                            }
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: RowLayout {
                                 required property var modelData
                                 required property int index
                                 HoverHandler { id: marketHover }
-                                ToolTip.visible: marketHover.hovered
+                                ToolTip.visible: marketHover.hovered || (marketList.activeFocus && index === marketList.currentIndex)
                                 ToolTip.text: win.marketTooltip(modelData)
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                Layout.minimumHeight: 32
-                                spacing: 8
+                                width: ListView.view.width
+                                height: win.height <= 1000 ? 24 : 32
+                                spacing: theme.metrics.spaceSm
                                 Rectangle { Layout.preferredWidth: 4; Layout.preferredHeight: 19; radius: 2; color: modelData.stale ? theme.colors.yellow : modelData.crypto ? theme.accent : theme.colors.green }
-                                Label { Layout.preferredWidth: 42; text: modelData.id; color: theme.foreground; font.pixelSize: Math.round(12 * theme.textSize / 10); font.bold: true; font.family: "monospace" }
+                                Label { Layout.preferredWidth: 42; text: modelData.id; color: theme.foreground; font.pixelSize: Math.round(13 * theme.textSize / 10); font.bold: true; font.family: "monospace" }
                                 Sparkline { Layout.fillWidth: true; Layout.preferredWidth: 80; color: modelData.crypto ? theme.accent : theme.colors.green; values: modelData.sparkline; preview: backend.previewMode }
-                                Label { Layout.preferredWidth: 72; text: win.formatMarketPrice(modelData.price); color: theme.foreground; font.pixelSize: Math.round(10 * theme.textSize / 10); horizontalAlignment: Text.AlignRight; font.family: "monospace" }
-                                Label { Layout.preferredWidth: 54; text: win.formatMarketChange(modelData.change); color: modelData.change <= -999 ? theme.colors.muted : modelData.change > 0 ? theme.colors.green : modelData.change < 0 ? theme.colors.red : theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10); horizontalAlignment: Text.AlignRight; font.family: "monospace" }
+                                Label { Layout.preferredWidth: 72; text: win.formatMarketPrice(modelData.price); color: theme.foreground; font.pixelSize: Math.round(11 * theme.textSize / 10); horizontalAlignment: Text.AlignRight; font.family: "monospace" }
+                                Label { Layout.preferredWidth: 54; text: win.formatMarketChange(modelData.change); color: modelData.change <= -999 ? theme.colors.muted : modelData.change > 0 ? theme.colors.green : modelData.change < 0 ? theme.colors.red : theme.colors.muted; font.pixelSize: Math.round(11 * theme.textSize / 10); horizontalAlignment: Text.AlignRight; font.family: "monospace" }
                             }
                         }
                         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.colors.selection; opacity: 0.65 }
-                        Label { Layout.fillWidth: true; text: backend.stockStatus; color: backend.stockStatus.startsWith(qsTr("Azioni aggiornate")) ? theme.colors.green : theme.colors.yellow; font.pixelSize: Math.round(9 * theme.textSize / 10); wrapMode: Text.WordWrap; elide: Text.ElideRight }
+                        Label { Layout.fillWidth: true; text: backend.stockStatus; color: backend.stockStatus.startsWith(qsTr("Azioni aggiornate")) ? theme.colors.green : theme.colors.yellow; font.pixelSize: Math.round(10 * theme.textSize / 10); wrapMode: Text.WordWrap; elide: Text.ElideRight }
                     }
                 }
             }
 
             ClockStrip {
+                visible: !win.playerFullscreen
                 Layout.fillWidth: true
-                Layout.preferredHeight: 134
-                Layout.minimumHeight: 134
-                Layout.maximumHeight: 134
+                Layout.preferredHeight: theme.metrics.clockStripHeight
+                Layout.minimumHeight: theme.metrics.clockStripHeight
+                Layout.maximumHeight: theme.metrics.clockStripHeight
             }
         }
     }
@@ -607,22 +761,23 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 20
-        background: Rectangle { color: theme.background; border.color: theme.colors.selection; radius: theme.radius }
+        padding: theme.metrics.spaceLg
+        background: Rectangle { color: theme.background; border.color: theme.colors.selection; radius: theme.metrics.radiusLarge }
         ColumnLayout {
-            spacing: 9
+            spacing: theme.metrics.spaceSm
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            Label { text: qsTr("SCORCIATOIE"); color: theme.accent; font.pixelSize: Math.round(13 * theme.textSize / 10); font.bold: true; Layout.bottomMargin: 4 }
+            Label { text: qsTr("SCORCIATOIE"); color: theme.accent; font.pixelSize: Math.round(13 * theme.textSize / 10); font.bold: true; Layout.bottomMargin: theme.metrics.spaceXs }
             Repeater {
                 model: [
-                    { keys: "Space / M", action: qsTr("Attiva o disattiva audio") },
+                    { keys: "M", action: qsTr("Attiva o disattiva audio") },
+                    { keys: "F11", action: qsTr("Schermo intero video") },
                     { keys: "?", action: qsTr("Mostra o nasconde le scorciatoie") },
                     { keys: "Q", action: qsTr("Chiudi control room") }
                 ]
                 delegate: RowLayout {
                     required property var modelData
-                    spacing: 18
+                    spacing: theme.metrics.spaceLg
                     Label { Layout.preferredWidth: 90; text: modelData.keys; color: theme.accent; font.bold: true; font.family: "monospace" }
                     Label { text: modelData.action; color: theme.foreground }
                 }

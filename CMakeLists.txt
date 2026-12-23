@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Sql Qml Quick QuickControls2 WebEngineQuick WebChannel Multimedia Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Sql Qml Quick QuickControls2 WebEngineQuick Multimedia Test)
 
 file(GLOB control_room_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM control_room_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
@@ -17,7 +17,7 @@ add_library(control_room_core STATIC ${control_room_sources})
 target_include_directories(control_room_core PUBLIC src)
 target_link_libraries(control_room_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql Qt6::Qml Qt6::Quick Qt6::QuickControls2
-  Qt6::WebEngineQuick Qt6::WebChannel Qt6::Multimedia)
+  Qt6::WebEngineQuick Qt6::Multimedia)
 target_compile_options(control_room_core PUBLIC -Wall -Wextra)
 
 add_executable(omarchy-control-room src/main.cpp src/resources.qrc)

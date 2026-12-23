@@ -24,6 +24,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList flights READ flights NOTIFY flightsChanged)
     Q_PROPERTY(QString flightsStatus READ flightsStatus NOTIFY flightsChanged)
     Q_PROPERTY(QVariantList newsItems READ newsItems NOTIFY newsChanged)
+    Q_PROPERTY(QVariantList newsFeedStatuses READ newsFeedStatuses NOTIFY newsChanged)
     Q_PROPERTY(QString newsStatus READ newsStatus NOTIFY newsChanged)
     Q_PROPERTY(QVariantList markets READ markets NOTIFY marketsChanged)
     Q_PROPERTY(QString marketStatus READ marketStatus NOTIFY marketsChanged)
@@ -58,6 +59,7 @@ public:
     QVariantList flights() const { return m_flights; }
     QString flightsStatus() const { return m_flightsStatus; }
     QVariantList newsItems() const { return m_newsItems; }
+    QVariantList newsFeedStatuses() const { return m_newsFeedStatuses; }
     QString newsStatus() const { return m_newsStatus; }
     QVariantList markets() const;
     QString marketStatus() const { return m_marketStatus; }
@@ -117,6 +119,7 @@ private:
     QTimer m_weatherTimer;
     QTimer m_marketTimer;
     QVariantList m_newsItems;
+    QVariantList m_newsFeedStatuses;
     QHash<QString, QVariantMap> m_weatherByCity;
     QString m_weatherStatus = QStringLiteral("Meteo in attesa");
     QString m_weatherUpdatedAt;
@@ -183,20 +186,4 @@ private:
     bool m_navidromePlaybackStale = true;
     QString m_navidromeHistoryUpdatedAt;
     QString m_navidromePlaybackUpdatedAt;
-};
-
-// Only map-specific actions are exposed to the remote MapLibre page.
-class MapBridge : public QObject {
-    Q_OBJECT
-public:
-    explicit MapBridge(Backend *backend, QObject *parent = nullptr);
-    Q_INVOKABLE void selectWebcam(const QString &id);
-    Q_INVOKABLE void selectFlight(const QString &hex);
-    Q_INVOKABLE void notifyMapReady();
-    Q_INVOKABLE void notifyWeatherStatus(const QString &status);
-signals:
-    void mapReadyFromPage();
-    void weatherStatusFromPage(const QString &status);
-private:
-    Backend *m_backend = nullptr;
 };

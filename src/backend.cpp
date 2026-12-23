@@ -24,6 +24,7 @@
 #include <QUrlQuery>
 #include <QXmlStreamReader>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -59,9 +60,23 @@ QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl
     bool recognizedRoot = false;
     const auto secureResolvedUrl = [&feedUrl](const QString &candidate) {
         if (candidate.isEmpty()) return QString();
-        const QUrl resolved = feedUrl.resolved(QUrl(candidate.trimmed()));
+        QUrl url(candidate.trimmed());
+        if (url.scheme() == QStringLiteral("http"))
+            url.setScheme(QStringLiteral("https"));
+        const QUrl resolved = feedUrl.resolved(url);
         return resolved.isValid() && resolved.scheme() == QStringLiteral("https") && !resolved.host().isEmpty()
             ? resolved.toString(QUrl::FullyEncoded) : QString();
+    };
+    const auto imageFromHtml = [&secureResolvedUrl](const QString &html) {
+        static const QRegularExpression imageSource(
+            QStringLiteral("<(?:img|source)\\b[^>]*?\\b(?:src|data-src|data-original|srcset)\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]"),
+            QRegularExpression::CaseInsensitiveOption);
+        const auto match = imageSource.match(html);
+        if (!match.hasMatch()) return QString();
+        QString candidate = match.captured(1).trimmed();
+        if (candidate.contains(QLatin1Char(',')))
+            candidate = candidate.section(QLatin1Char(','), 0, 0).section(QLatin1Char(' '), 0, 0);
+        return secureResolvedUrl(candidate);
     };
     while (!xml.atEnd()) {
         xml.readNext();
@@ -81,8 +96,11 @@ QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl
             else if (tag == QStringLiteral("link")) {
                 const QString href = attributes.value(QStringLiteral("href")).toString();
                 const QString relation = attributes.value(QStringLiteral("rel")).toString();
+                const QString type = attributes.value(QStringLiteral("type")).toString();
                 if (!href.isEmpty()) {
-                    if (relation.isEmpty() || relation == QStringLiteral("alternate")) {
+                    if (relation == QStringLiteral("enclosure") && type.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)) {
+                        if (image.isEmpty()) image = href;
+                    } else if (relation.isEmpty() || relation == QStringLiteral("alternate")) {
                         if (link.isEmpty() || relation == QStringLiteral("alternate")) link = href;
                     }
                     xml.skipCurrentElement();
@@ -95,7 +113,9 @@ QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl
             else if ((tag == QStringLiteral("thumbnail") || tag == QStringLiteral("content")
                       || tag == QStringLiteral("enclosure")) && image.isEmpty()) {
                 const QString type = attributes.value(QStringLiteral("type")).toString();
-                const QString candidate = attributes.value(QStringLiteral("url")).toString();
+                const QString candidate = !attributes.value(QStringLiteral("url")).isEmpty()
+                    ? attributes.value(QStringLiteral("url")).toString()
+                    : attributes.value(QStringLiteral("href")).toString();
                 const QString medium = attributes.value(QStringLiteral("medium")).toString();
                 const QString path = feedUrl.resolved(QUrl(candidate)).path().toLower();
                 const bool imageExtension = path.endsWith(QStringLiteral(".avif")) || path.endsWith(QStringLiteral(".gif"))
@@ -104,14 +124,26 @@ QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl
                 const bool imageType = type.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)
                     || medium.compare(QStringLiteral("image"), Qt::CaseInsensitive) == 0;
                 if (!candidate.isEmpty() && (tag == QStringLiteral("thumbnail") || imageType || imageExtension)) image = candidate;
-                xml.skipCurrentElement();
+                if (image.isEmpty() && tag == QStringLiteral("content") && candidate.isEmpty())
+                    image = imageFromHtml(xml.readElementText(QXmlStreamReader::IncludeChildElements));
+                else
+                    xml.skipCurrentElement();
             } else if (tag == QStringLiteral("description") || tag == QStringLiteral("summary")
                        || tag == QStringLiteral("encoded")) {
                 const QString html = xml.readElementText(QXmlStreamReader::IncludeChildElements);
-                if (image.isEmpty()) {
-                    static const QRegularExpression imgSource(QStringLiteral("<img[^>]+src=['\\\"]([^'\\\"]+)['\\\"]"), QRegularExpression::CaseInsensitiveOption);
-                    const auto match = imgSource.match(html);
-                    if (match.hasMatch()) image = match.captured(1);
+                if (image.isEmpty()) image = imageFromHtml(html);
+            } else if (tag == QStringLiteral("group")) {
+                while (xml.readNextStartElement()) {
+                    const QString nestedTag = xml.name().toString();
+                    const auto nestedAttributes = xml.attributes();
+                    const QString candidate = nestedAttributes.value(QStringLiteral("url")).toString();
+                    const QString type = nestedAttributes.value(QStringLiteral("type")).toString();
+                    const QString medium = nestedAttributes.value(QStringLiteral("medium")).toString();
+                    if (image.isEmpty() && !candidate.isEmpty()
+                        && (nestedTag == QStringLiteral("thumbnail") || type.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)
+                            || medium.compare(QStringLiteral("image"), Qt::CaseInsensitive) == 0))
+                        image = candidate;
+                    xml.skipCurrentElement();
                 }
             } else xml.skipCurrentElement();
         }
@@ -185,6 +217,15 @@ const QList<MarketAsset> marketAssets{
     {QStringLiteral("MSFT"), QStringLiteral("MSFT"), false},
     {QStringLiteral("TSLA"), QStringLiteral("TSLA"), false},
 };
+
+bool readJsonNumber(const QJsonValue &value, double *number) {
+    if (!number) return false;
+    bool ok = value.isDouble();
+    const double parsed = value.isDouble() ? value.toDouble() : value.toString().toDouble(&ok);
+    if (!ok || !std::isfinite(parsed)) return false;
+    *number = parsed;
+    return true;
+}
 
 QString formatMarketTimestamp(const QJsonValue &value) {
     if (value.isUndefined() || value.isNull()) return QString();
@@ -648,10 +689,9 @@ void Backend::refreshMarkets() {
                         return candidate.crypto && candidate.symbol == symbol;
                     });
                     if (asset == marketAssets.cend()) continue;
-                    bool priceOk = false, changeOk = false;
-                    const double price = row.value(QStringLiteral("lastPrice")).toString().toDouble(&priceOk);
-                    const double change = row.value(QStringLiteral("priceChangePercent")).toString().toDouble(&changeOk);
-                    if (!priceOk || !changeOk) continue;
+                    double price = 0.0, change = 0.0;
+                    if (!readJsonNumber(row.value(QStringLiteral("lastPrice")), &price)
+                        || !readJsonNumber(row.value(QStringLiteral("priceChangePercent")), &change)) continue;
                     QVariantMap item = m_marketData.value(asset->id);
                     item.insert(QStringLiteral("price"), price);
                     item.insert(QStringLiteral("change"), change);
@@ -695,9 +735,8 @@ void Backend::refreshMarkets() {
                     for (const QJsonValue &rowValue : document.array()) {
                         const QJsonArray row = rowValue.toArray();
                         if (row.size() < 5) continue;
-                        bool ok = false;
-                        const double close = row.at(4).toString().toDouble(&ok);
-                        if (ok) points.append(close);
+                        double close = 0.0;
+                        if (readJsonNumber(row.at(4), &close)) points.append(close);
                     }
                     success = points.size() > 2;
                 }
@@ -768,9 +807,9 @@ void Backend::refreshMarkets() {
             bool success = quoteReply->error() == QNetworkReply::NoError;
             if (success) {
                 const QJsonObject quote = QJsonDocument::fromJson(quoteReply->readAll()).object();
-                bool priceOk = false, changeOk = false;
-                const double price = quote.value(QStringLiteral("close")).toString().toDouble(&priceOk);
-                const double change = quote.value(QStringLiteral("percent_change")).toString().toDouble(&changeOk);
+                double price = 0.0, change = 0.0;
+                const bool priceOk = readJsonNumber(quote.value(QStringLiteral("close")), &price);
+                const bool changeOk = readJsonNumber(quote.value(QStringLiteral("percent_change")), &change);
                 success = quote.value(QStringLiteral("status")).toString() != QStringLiteral("error") && priceOk && changeOk;
                 if (success) {
                     m_stockPricesUsd.insert(stock, price);
@@ -806,9 +845,8 @@ void Backend::refreshMarkets() {
                 const QJsonObject root = QJsonDocument::fromJson(seriesReply->readAll()).object();
                 success = root.value(QStringLiteral("status")).toString() != QStringLiteral("error");
                 for (const QJsonValue &value : root.value(QStringLiteral("values")).toArray()) {
-                    bool ok = false;
-                    const double close = value.toObject().value(QStringLiteral("close")).toString().toDouble(&ok);
-                    if (ok) points.append(close);
+                    double close = 0.0;
+                    if (readJsonNumber(value.toObject().value(QStringLiteral("close")), &close)) points.append(close);
                 }
                 std::reverse(points.begin(), points.end());
                 success = success && points.size() > 2;
@@ -833,9 +871,8 @@ void Backend::refreshMarkets() {
         bool success = exchangeReply->error() == QNetworkReply::NoError;
         if (success) {
             const QJsonObject data = QJsonDocument::fromJson(exchangeReply->readAll()).object();
-            bool ok = false;
-            const double rate = data.value(QStringLiteral("rate")).toString().toDouble(&ok);
-            success = ok && rate > 0.0;
+            double rate = 0.0;
+            success = readJsonNumber(data.value(QStringLiteral("rate")), &rate) && rate > 0.0;
             if (success) {
                 m_usdToEur = rate;
                 m_usdToEurUpdatedAt = formatMarketTimestamp(data.value(QStringLiteral("timestamp")));
@@ -1111,20 +1148,32 @@ void Backend::refreshNews() {
     m_newsPending = feeds.size();
     m_newsHadError = false;
     m_newsHadSuccess = false;
+    m_newsFeedStatuses.clear();
+    const QString requestTime = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+    for (const FeedSource &feed : feeds) {
+        m_newsFeedStatuses.append(QVariantMap{
+            {QStringLiteral("name"), feed.name},
+            {QStringLiteral("state"), QStringLiteral("pending")},
+            {QStringLiteral("updatedAt"), requestTime},
+        });
+    }
     m_newsStatus = QStringLiteral("Aggiornamento RSS…");
     emit newsChanged();
 
-    for (const FeedSource &feed : feeds) {
+    for (qsizetype feedIndex = 0; feedIndex < feeds.size(); ++feedIndex) {
+        const FeedSource feed = feeds.at(feedIndex);
         QNetworkRequest request(feed.url);
         request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OmarchyControlRoom/0.1.0 (personal desktop app)"));
         request.setTransferTimeout(15000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         QNetworkReply *reply = m_network.get(request);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, feed] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, feed, feedIndex] {
+            bool feedSucceeded = false;
             if (reply->error() == QNetworkReply::NoError) {
                 bool validFeed = false;
                 const QVariantList parsed = parseFeed(reply->readAll(), feed.name, feed.url, &validFeed);
                 if (validFeed) {
+                    feedSucceeded = true;
                     m_newsHadSuccess = true;
                     for (auto item = m_newsByLink.begin(); item != m_newsByLink.end();) {
                         if (item.value().value(QStringLiteral("source")).toString() == feed.name)
@@ -1141,6 +1190,14 @@ void Backend::refreshNews() {
                 }
             } else m_newsHadError = true;
 
+            if (feedIndex < m_newsFeedStatuses.size()) {
+                m_newsFeedStatuses[feedIndex] = QVariantMap{
+                    {QStringLiteral("name"), feed.name},
+                    {QStringLiteral("state"), feedSucceeded ? QStringLiteral("ok") : QStringLiteral("error")},
+                    {QStringLiteral("updatedAt"), QTime::currentTime().toString(QStringLiteral("HH:mm"))},
+                };
+            }
+
             reply->deleteLater();
             m_newsItems.clear();
             for (const QVariantMap &item : m_newsByLink)
@@ -1155,18 +1212,28 @@ void Backend::refreshNews() {
                 m_newsByLink.insert(item.value(QStringLiteral("link")).toString(), item);
             }
             if (--m_newsPending <= 0) {
+                QStringList sourceStates;
+                for (const QVariant &entry : m_newsFeedStatuses) {
+                    const QVariantMap source = entry.toMap();
+                    const QString label = source.value(QStringLiteral("state")).toString() == QStringLiteral("ok")
+                        ? QStringLiteral("OK") : QStringLiteral("ERRORE");
+                    sourceStates.append(QStringLiteral("%1 %2 · %3")
+                        .arg(source.value(QStringLiteral("name")).toString(), label,
+                             source.value(QStringLiteral("updatedAt")).toString()));
+                }
+                const QString perSource = sourceStates.isEmpty() ? QString() : QStringLiteral(" · ") + sourceStates.join(QStringLiteral(" · "));
                 if (m_newsHadSuccess)
                     m_newsUpdatedAt = QTime::currentTime().toString(QStringLiteral("HH:mm"));
                 if (m_newsHadError && !m_newsHadSuccess) {
                     m_newsStatus = m_newsUpdatedAt.isEmpty() || m_newsItems.isEmpty()
-                        ? QStringLiteral("RSS non disponibile")
-                        : QStringLiteral("RSS non disponibile · ultimo dato %1").arg(m_newsUpdatedAt);
+                        ? QStringLiteral("RSS non disponibile%1").arg(perSource)
+                        : QStringLiteral("RSS non disponibile · ultimo dato %1%2").arg(m_newsUpdatedAt, perSource);
                 } else if (m_newsHadError) {
-                    m_newsStatus = QStringLiteral("RSS parziali · %1 notizie · ultimo dato %2")
-                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt);
+                    m_newsStatus = QStringLiteral("RSS parziali · %1 notizie · ultimo dato %2%3")
+                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt, perSource);
                 } else {
-                    m_newsStatus = QStringLiteral("RSS aggiornati · %1 notizie · %2")
-                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt);
+                    m_newsStatus = QStringLiteral("RSS aggiornati · %1 notizie · %2%3")
+                        .arg(m_newsItems.size()).arg(m_newsUpdatedAt, perSource);
                 }
             }
             emit newsChanged();
@@ -1262,6 +1329,12 @@ void Backend::refreshCodex() {
 }
 
 void Backend::refreshWebcams() {
+    if (m_previewMode) {
+        m_webcams.clear();
+        m_webcamsStatus = QStringLiteral("Esempio webcam disattivato");
+        emit webcamsChanged();
+        return;
+    }
     const QStringList watched = m_webcamWatcher.files() + m_webcamWatcher.directories();
     if (!watched.isEmpty()) m_webcamWatcher.removePaths(watched);
     const QString directory = QFileInfo(m_webcamFile).absolutePath();
@@ -1416,24 +1489,4 @@ void Backend::selectFlight(const QString &hex) {
             return;
         }
     }
-}
-
-MapBridge::MapBridge(Backend *backend, QObject *parent) : QObject(parent), m_backend(backend) {
-    setObjectName(QStringLiteral("mapBridge"));
-}
-
-void MapBridge::selectWebcam(const QString &id) {
-    if (m_backend) m_backend->selectWebcam(id);
-}
-
-void MapBridge::selectFlight(const QString &hex) {
-    if (m_backend) m_backend->selectFlight(hex);
-}
-
-void MapBridge::notifyMapReady() {
-    emit mapReadyFromPage();
-}
-
-void MapBridge::notifyWeatherStatus(const QString &status) {
-    emit weatherStatusFromPage(status);
 }

@@ -18,6 +18,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor background READ background NOTIFY changed)
     Q_PROPERTY(QColor foreground READ foreground NOTIFY changed)
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
+    Q_PROPERTY(QVariantMap metrics READ metrics NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     Q_PROPERTY(int textSize READ textSize NOTIFY changed)
@@ -33,6 +34,7 @@ public:
     QColor background() const { return color("background"); }
     QColor foreground() const { return color("foreground"); }
     QVariantMap colors() const;
+    QVariantMap metrics() const;
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
     int textSize() const { return m_textSize; }

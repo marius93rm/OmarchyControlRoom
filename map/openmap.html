@@ -19,14 +19,13 @@
 <body>
   <div id="map"></div>
   <div id="map-status">OpenFreeMap · caricamento mappa vettoriale…</div>
-  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <script type="module">
     import { Map, NavigationControl, ScaleControl } from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
 
     const empty = { type: 'FeatureCollection', features: [] };
     let previewMode = false;
     let mapReady = false;
-    let controlRoomBridge = null;
+    let pendingFlightHex = '';
     let weatherGrid = [];
     let weatherFrames = [];
     let weatherFrameIndex = 0;
@@ -38,14 +37,12 @@
       accent: '#ffd60a', foreground: '#f4f6f2', background: '#16232a',
       muted: '#c3cbd2', red: '#f7768e', blue: '#48a7ff'
     };
-    const visible = { weather: true, flights: true, webcams: true };
+    const visible = { weather: true, flights: true };
     const status = document.getElementById('map-status');
-
-    new QWebChannel(qt.webChannelTransport, channel => {
-      controlRoomBridge = channel.objects.mapBridge;
-      if (mapReady) controlRoomBridge.notifyMapReady();
-      controlRoomBridge.notifyWeatherStatus(weatherFrameLabel);
-    });
+    function reportMapStatus(message) {
+      const text = String(message || 'errore mappa').slice(0, 140);
+      status.textContent = text;
+    }
 
     const map = new Map({
       container: 'map',
@@ -55,11 +52,28 @@
       minZoom: 5,
       maxZoom: 16,
       maxParallelImageRequests: 4,
+      transformStyle(previousStyle, nextStyle) {
+        function guardNumericFilter(expression) {
+          if (!Array.isArray(expression)) return expression;
+          const guarded = expression.map(guardNumericFilter);
+          if (['<', '<=', '>', '>='].includes(guarded[0])
+              && Array.isArray(guarded[1]) && guarded[1][0] === 'get' && typeof guarded[2] === 'number') {
+            guarded[1] = ['to-number', guarded[1], guarded[0] === '<' || guarded[0] === '<=' ? 1e9 : -1e9];
+          }
+          return guarded;
+        }
+        return {
+          ...nextStyle,
+          layers: nextStyle.layers
+            .filter(layer => !layer.id.toLowerCase().includes('shield'))
+            .map(layer => layer.filter ? { ...layer, filter: guardNumericFilter(layer.filter) } : layer)
+        };
+      },
       attributionControl: true,
       cooperativeGestures: false,
       renderWorldCopies: false
     });
-    window.__controlRoomMaplibre = map;
+    reportMapStatus('MapLibre avviato · stile in caricamento');
 
     map.addControl(new NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new ScaleControl({ maxWidth: 130, unit: 'metric' }), 'bottom-left');
@@ -77,18 +91,12 @@
         { latitude: 45.82, longitude: 24.94, bearing: 28 }, { latitude: 45.72, longitude: 25.88, bearing: -42 },
         { latitude: 45.51, longitude: 25.78, bearing: 83 }, { latitude: 45.54, longitude: 25.26, bearing: -15 }
       ];
-      const webcams = [
-        { latitude: 45.69, longitude: 25.51, label: 'DEMO' }, { latitude: 45.62, longitude: 25.71, label: 'DEMO' },
-        { latitude: 45.80, longitude: 25.45, label: 'DEMO' }
-      ];
-      return { flights, webcams };
+      return { flights };
     }
 
     function ensureLayers() {
       if (map.getSource('live-cities')) return;
       map.addSource('demo-flights', { type: 'geojson', data: empty });
-      map.addSource('demo-webcams', { type: 'geojson', data: empty });
-      map.addSource('live-webcams', { type: 'geojson', data: empty });
       map.addSource('live-flights', { type: 'geojson', data: empty });
       map.addSource('live-cities', { type: 'geojson', data: empty });
       map.addSource('live-weather', { type: 'geojson', data: empty });
@@ -123,18 +131,14 @@
         'text-radial-offset': 0.7, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': false
       }, paint: { 'text-color': '#f4f6f2', 'text-halo-color': '#16232a', 'text-halo-width': 1.5 }});
       map.addLayer({ id: 'demo-flight-symbols', type: 'symbol', source: 'demo-flights', layout: {
-        'text-field': '▲', 'text-size': 17, 'text-rotate': ['get', 'bearing'], 'text-allow-overlap': true
+        'text-field': '▲', 'text-font': ['Noto Sans Regular'], 'text-size': 17,
+        'text-rotate': ['get', 'bearing'], 'text-allow-overlap': true
       }, paint: { 'text-color': '#ffd60a', 'text-halo-color': '#16232a', 'text-halo-width': 1.2 }});
-      map.addLayer({ id: 'demo-webcam-dots', type: 'circle', source: 'demo-webcams', paint: {
-        'circle-radius': 7, 'circle-color': '#f7768e', 'circle-stroke-width': 2, 'circle-stroke-color': '#f4f6f2'
-      }});
-      map.addLayer({ id: 'demo-webcam-labels', type: 'symbol', source: 'demo-webcams', layout: {
-        'text-field': 'C', 'text-size': 9, 'text-allow-overlap': true
-      }, paint: { 'text-color': '#101318' }});
       map.addLayer({ id: 'live-flight-symbols', type: 'symbol', source: 'live-flights', layout: {
         'text-field': ['case',
           ['==', ['get', 'militaryClassificationAvailable'], true],
           ['case', ['==', ['get', 'military'], true], '▲', '✈'], '●'],
+        'text-font': ['Noto Sans Regular'],
         'text-size': ['case', ['==', ['get', 'militaryClassificationAvailable'], true], 17, 12],
         'text-rotate': ['coalesce', ['get', 'track'], 0], 'text-allow-overlap': true
       }, paint: {
@@ -143,26 +147,9 @@
           ['==', ['get', 'military'], true], '#f7768e', '#ffd60a'],
         'text-halo-color': '#16232a', 'text-halo-width': 1.4
       }});
-      map.addLayer({ id: 'live-webcam-dots', type: 'circle', source: 'live-webcams', paint: {
-        'circle-radius': 8, 'circle-color': '#f7768e', 'circle-stroke-width': 2, 'circle-stroke-color': '#f4f6f2'
-      }});
-      map.addLayer({ id: 'live-webcam-labels', type: 'symbol', source: 'live-webcams', layout: {
-        'text-field': ['coalesce', ['get', 'name'], 'CAM'],
-        'text-size': 8, 'text-max-width': 8, 'text-offset': [0, 1.35], 'text-anchor': 'top', 'text-allow-overlap': false
-      }, paint: { 'text-color': '#f4f6f2', 'text-halo-color': '#16232a', 'text-halo-width': 1.3 }});
-      const selectWebcam = event => {
-        const id = event.features && event.features[0] && event.features[0].properties.id;
-        if (id && controlRoomBridge) controlRoomBridge.selectWebcam(String(id));
-        else status.textContent = 'Collegamento webcam non pronto';
-      };
-      for (const layer of ['live-webcam-dots', 'live-webcam-labels']) {
-        map.on('click', layer, selectWebcam);
-        map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
-        map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
-      }
       map.on('click', 'live-flight-symbols', event => {
         const hex = event.features && event.features[0] && event.features[0].properties.hex;
-        if (hex && controlRoomBridge) controlRoomBridge.selectFlight(String(hex));
+        if (hex) pendingFlightHex = String(hex);
         else status.textContent = 'Collegamento dettagli volo non pronto';
       });
       map.on('mouseenter', 'live-flight-symbols', () => { map.getCanvas().style.cursor = 'pointer'; });
@@ -188,21 +175,11 @@
       map.setPaintProperty('live-city-labels', 'text-halo-color', mapTheme.background);
       map.setPaintProperty('demo-flight-symbols', 'text-color', mapTheme.accent);
       map.setPaintProperty('demo-flight-symbols', 'text-halo-color', mapTheme.background);
-      map.setPaintProperty('demo-webcam-dots', 'circle-color', mapTheme.red);
-      map.setPaintProperty('demo-webcam-dots', 'circle-stroke-color', mapTheme.foreground);
       map.setPaintProperty('live-flight-symbols', 'text-color', ['case',
         ['!=', ['get', 'militaryClassificationAvailable'], true], mapTheme.muted,
         ['==', ['get', 'military'], true], mapTheme.red, mapTheme.accent
       ]);
       map.setPaintProperty('live-flight-symbols', 'text-halo-color', mapTheme.background);
-      map.setPaintProperty('live-webcam-dots', 'circle-color', mapTheme.red);
-      map.setPaintProperty('live-webcam-dots', 'circle-stroke-color', mapTheme.foreground);
-      map.setPaintProperty('live-webcam-labels', 'text-color', mapTheme.foreground);
-      map.setPaintProperty('live-webcam-labels', 'text-halo-color', mapTheme.background);
-    }
-
-    function publishWeatherStatus() {
-      if (controlRoomBridge) controlRoomBridge.notifyWeatherStatus(weatherFrameLabel);
     }
 
     function applyLayerVisibility() {
@@ -211,10 +188,6 @@
       map.setLayoutProperty('live-weather-clouds', 'visibility', !previewMode && visible.weather ? 'visible' : 'none');
       map.setLayoutProperty('live-weather-rain', 'visibility', !previewMode && visible.weather ? 'visible' : 'none');
       map.setLayoutProperty('demo-flight-symbols', 'visibility', previewMode && visible.flights ? 'visible' : 'none');
-      map.setLayoutProperty('demo-webcam-dots', 'visibility', previewMode && visible.webcams ? 'visible' : 'none');
-      map.setLayoutProperty('demo-webcam-labels', 'visibility', previewMode && visible.webcams ? 'visible' : 'none');
-      map.setLayoutProperty('live-webcam-dots', 'visibility', !previewMode && visible.webcams ? 'visible' : 'none');
-      map.setLayoutProperty('live-webcam-labels', 'visibility', !previewMode && visible.webcams ? 'visible' : 'none');
       map.setLayoutProperty('live-flight-symbols', 'visibility', !previewMode && visible.flights ? 'visible' : 'none');
       map.setLayoutProperty('live-city-dots', 'visibility', visible.weather ? 'visible' : 'none');
       map.setLayoutProperty('live-city-labels', 'visibility', visible.weather ? 'visible' : 'none');
@@ -222,9 +195,8 @@
 
     function updatePreviewSources() {
       if (!map.getSource('demo-flights')) return;
-      const data = previewMode ? demoFeatures() : { flights: [], webcams: [] };
+      const data = previewMode ? demoFeatures() : { flights: [] };
       map.getSource('demo-flights').setData(featureCollection(data.flights));
-      map.getSource('demo-webcams').setData(featureCollection(data.webcams));
       applyLayerVisibility();
     }
 
@@ -237,7 +209,6 @@
           weatherFrameLabel += ' · ULTIMO DATO ' + weatherUpdatedAt;
         map.getSource('live-weather').setData(empty);
         status.textContent = weatherFrameLabel;
-        publishWeatherStatus();
         return;
       }
       const features = weatherGrid.map(point => {
@@ -262,7 +233,6 @@
           + (weatherSourceStatus.startsWith('Meteo non disponibile') ? 'DATI SCADUTI' : frame.label)
         : 'METEO · LIVELLO NASCOSTO';
       status.textContent = weatherFrameLabel;
-      publishWeatherStatus();
     }
 
     window.controlRoomMap = {
@@ -276,12 +246,6 @@
           applyLayerVisibility();
           if (name === 'weather') updateWeatherFrame();
         }
-      },
-      setWebcams(items) {
-        if (!map.getSource('live-webcams')) return;
-        const webcams = Array.isArray(items) ? items.filter(item => Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))) : [];
-        map.getSource('live-webcams').setData(featureCollection(webcams));
-        applyLayerVisibility();
       },
       setFlights(items) {
         if (!map.getSource('live-flights')) return;
@@ -315,30 +279,31 @@
         mapTheme = { ...mapTheme, ...theme };
         if (mapReady) applyMapTheme();
       },
-      weatherStatus() { return weatherFrameLabel; },
-      setStatus(message) { status.textContent = String(message); },
-      ready() { return mapReady; }
+      getState() {
+        const selectedFlight = pendingFlightHex;
+        pendingFlightHex = '';
+        return JSON.stringify({ ready: mapReady, status: status.textContent, weather: weatherFrameLabel, selectedFlight });
+      },
     };
 
-    map.on('load', () => {
+    map.on('style.load', () => {
       try {
         ensureLayers();
         mapReady = true;
         applyMapTheme();
         status.textContent = 'OpenStreetMap · mappa pronta';
         map.resize();
-        if (controlRoomBridge) controlRoomBridge.notifyMapReady();
       } catch (error) {
         status.textContent = 'Errore livelli mappa · ' + String(error.message || error).slice(0, 100);
       }
     });
     map.on('error', event => {
       const message = event && event.error && event.error.message;
-      if (message) status.textContent = 'Mappa: ' + message.slice(0, 100);
+      if (message) reportMapStatus('Mappa: ' + message);
     });
-    map.on('webglcontextlost', () => { status.textContent = 'Rendering mappa interrotto · riavvia l’app'; });
+    map.on('webglcontextlost', () => { reportMapStatus('Rendering mappa interrotto · riavvia l’app'); });
     window.addEventListener('error', event => {
-      status.textContent = 'Errore JavaScript mappa · ' + String(event.message || 'risorsa non caricata').slice(0, 100);
+      reportMapStatus('Errore JavaScript mappa · ' + String(event.message || 'risorsa non caricata'));
     });
   </script>
 </body>

@@ -56,14 +56,12 @@ int main(int argc, char *argv[]) {
     const bool previewMode = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")
                              || qEnvironmentVariableIsSet("OMARCHY_CONTROL_ROOM_PREVIEW");
     Backend backend(previewMode);
-    MapBridge mapBridge(&backend);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    engine.rootContext()->setContextProperty("mapBridge", &mapBridge);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

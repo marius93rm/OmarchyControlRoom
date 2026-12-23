@@ -155,7 +155,6 @@ private slots:
         Theme theme(temporary.path());
         Translator translator(language.fileName());
         Backend backend(false);
-        MapBridge mapBridge(&backend);
         QQmlApplicationEngine engine;
         QStringList warningMessages;
         connect(&engine, &QQmlEngine::warnings, this, [&warningMessages](const QList<QQmlError> &warnings) {
@@ -165,7 +164,6 @@ private slots:
         engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
         engine.rootContext()->setContextProperty(QStringLiteral("translator"), &translator);
         engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-        engine.rootContext()->setContextProperty(QStringLiteral("mapBridge"), &mapBridge);
         engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
 
         QVERIFY2(!engine.rootObjects().isEmpty(), qPrintable(warningMessages.join(QLatin1Char('\n'))));

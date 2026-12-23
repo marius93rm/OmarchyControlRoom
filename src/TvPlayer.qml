@@ -18,7 +18,7 @@ Item {
     readonly property string status: backend.previewMode ? qsTr("ANTEPRIMA")
         : pageFailed ? (webcamActive ? qsTr("WEBCAM NON DISPONIBILE") : qsTr("PAGINA NON DISPONIBILE"))
         : pageLoading ? (webcamActive ? qsTr("CARICAMENTO WEBCAM") : qsTr("CARICAMENTO PLAYER"))
-        : webcamActive ? qsTr("WEBCAM · VIDEO ESTERNO")
+        : webcamActive ? qsTr("WEBCAM · %1").arg(webcamName)
         : qsTr("PLAYER UFFICIALE · PLAY/COOKIE POSSIBILE")
 
     function channelUrl(name) {
@@ -101,7 +101,7 @@ Item {
         anchors.fill: parent
         color: theme.background
         border.color: theme.colors.selection
-        radius: Math.min(theme.radius, 7)
+        radius: theme.metrics.radiusSmall
         clip: true
 
         Loader {
@@ -165,8 +165,8 @@ Item {
             visible: !backend.previewMode && (root.webcamActive || root.pageLoading || root.pageFailed)
             Label {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
+                anchors.leftMargin: theme.metrics.spaceSm
+                anchors.rightMargin: theme.metrics.spaceSm
                 verticalAlignment: Text.AlignVCenter
                 text: root.pageFailed
                     ? (root.webcamActive ? qsTr("Webcam non disponibile · controlla la fonte") : qsTr("Pagina non disponibile · controlla la connessione"))
@@ -188,8 +188,8 @@ Item {
             visible: !backend.previewMode && !root.pageLoading
             Label {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 42
+                anchors.leftMargin: theme.metrics.spaceSm
+                anchors.rightMargin: theme.metrics.controlHeight + theme.metrics.spaceXs
                 verticalAlignment: Text.AlignVCenter
                 text: root.webcamActive ? qsTr("Webcam · fonte configurata") : qsTr("Player ufficiale · cookie o avvio potrebbero richiedere un clic")
                 color: theme.colors.muted
@@ -197,16 +197,25 @@ Item {
                 elide: Text.ElideRight
             }
             ToolButton {
+                id: openSourceButton
                 anchors.right: parent.right
                 anchors.rightMargin: 2
                 anchors.verticalCenter: parent.verticalCenter
-                width: 35
-                height: 23
+                width: theme.metrics.controlHeight
+                height: theme.metrics.controlHeightCompact
                 visible: !root.pageFailed
                 text: "↗"
                 font.pixelSize: Math.round(14 * theme.textSize / 10)
-                ToolTip.visible: hovered
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: qsTr("Apri la diretta nel browser")
+                ToolTip.visible: hovered || activeFocus
                 ToolTip.text: qsTr("Apri la diretta nel browser")
+                background: Rectangle {
+                    radius: theme.metrics.radiusSmall
+                    color: openSourceButton.hovered || openSourceButton.activeFocus ? theme.colors.selection : "transparent"
+                    border.color: openSourceButton.activeFocus ? theme.accent : "transparent"
+                    border.width: openSourceButton.activeFocus ? 2 : 0
+                }
                 onClicked: root.openInBrowser()
             }
         }
@@ -215,14 +224,14 @@ Item {
             anchors.centerIn: parent
             width: parent.width - 28
             height: 66
-            radius: 5
+            radius: theme.metrics.radiusSmall
             color: theme.background
             border.color: theme.colors.red
             visible: !backend.previewMode && root.pageFailed
             Column {
                 anchors.fill: parent
-                anchors.margins: 7
-                spacing: 5
+                anchors.margins: theme.metrics.spaceSm
+                spacing: theme.metrics.spaceXs
                 Label {
                     width: parent.width
                     text: qsTr("Sorgente non raggiungibile")
@@ -233,15 +242,15 @@ Item {
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 6
+                    spacing: theme.metrics.spaceXs
                     Button {
-                        height: 27
+                        height: theme.metrics.controlHeightCompact
                         text: qsTr("RIPROVA")
                         font.pixelSize: Math.round(9 * theme.textSize / 10)
                         onClicked: root.retry()
                     }
                     Button {
-                        height: 27
+                        height: theme.metrics.controlHeightCompact
                         text: qsTr("APRI NEL BROWSER")
                         font.pixelSize: Math.round(9 * theme.textSize / 10)
                         onClicked: root.openInBrowser()
@@ -269,8 +278,8 @@ Item {
             }
             Column {
                 anchors.centerIn: parent
-                width: parent.width - 30
-                spacing: 7
+                width: parent.width - theme.metrics.spaceLg
+                spacing: theme.metrics.spaceSm
                 Label {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: backend.previewMode ? qsTr("ANTEPRIMA · ") + root.channel.toUpperCase() : qsTr("PLAYER TV NON DISPONIBILE")
@@ -281,7 +290,7 @@ Item {
                 }
                 Label {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("RIQUADRO LIVE NEWS")
+                    text: qsTr("DIRETTA IN ANTEPRIMA")
                     color: theme.foreground
                     font.pixelSize: Math.round(18 * theme.textSize / 10)
                     font.weight: Font.DemiBold
@@ -297,8 +306,8 @@ Item {
             Rectangle {
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
-                anchors.margins: 8
-                radius: 4
+                anchors.margins: theme.metrics.spaceSm
+                radius: theme.metrics.spaceMicro
                 color: theme.colors.red
                 width: 42
                 height: 18

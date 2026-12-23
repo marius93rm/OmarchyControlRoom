@@ -196,6 +196,21 @@ QVariantMap Theme::colors() const {
     return colors;
 }
 
+// Shared layout tokens: even spacing rhythm, a dense inset for the clock
+// strip, reusable control heights, and radii capped by Hyprland's live value.
+QVariantMap Theme::metrics() const {
+    return {
+        {"spaceHairline", 1}, {"spaceMicro", 2}, {"spaceXs", 4}, {"spaceTight", 6}, {"spaceSm", 8},
+        {"spaceMd", 12}, {"spaceLg", 16}, {"spaceXl", 24},
+        {"outerMargin", 16}, {"panelGap", 12}, {"panelPadding", 12},
+        {"headerHeight", 52}, {"headerMarkSize", 40}, {"panelHeaderHeight", 28},
+        {"controlHeight", 36}, {"controlHeightCompact", 28}, {"controlHeightSmall", 32},
+        {"newsRowHeight", 88}, {"newsThumbnailWidth", 88}, {"clockStripHeight", 144},
+        {"radiusSmall", std::min(m_radius, 6)}, {"radiusMedium", std::min(m_radius, 8)},
+        {"radiusLarge", std::min(m_radius, 14)}
+    };
+}
+
 // Black or white, whichever reads on the accent (WCAG relative luminance).
 QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
