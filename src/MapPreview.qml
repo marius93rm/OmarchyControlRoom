@@ -5,7 +5,7 @@ import QtWebEngine
 
 PanelFrame {
     id: root
-    title: qsTr("ROMANIA CENTRALE · BRAȘOV / CODLEA")
+    accessibleName: qsTr("Mappa meteo e traffico aereo")
     status: root.mapRendererReady ? backend.flightsStatus : qsTr("OPENFREEMAP · OPENSTREETMAP")
     statusColor: root.mapRendererReady && backend.flightsStatus.startsWith(qsTr("Voli aggiornati")) ? theme.colors.green : theme.accent
 
@@ -45,7 +45,7 @@ PanelFrame {
         mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setWeatherGrid(" + JSON.stringify(backend.weatherGrid) + "," + JSON.stringify(backend.weatherTimes) + "," + JSON.stringify(backend.weatherUpdatedAt) + "," + JSON.stringify(backend.weatherStatus) + ")")
         mapLoader.item.runJavaScript("window.controlRoomMap && window.controlRoomMap.setMapTheme(" + JSON.stringify({
             accent: theme.accent.toString(), foreground: theme.foreground.toString(),
-            background: theme.background.toString(), muted: theme.colors.muted.toString(),
+            background: theme.colors.panelInset.toString(), muted: theme.colors.muted.toString(),
             red: theme.colors.red.toString(), blue: theme.colors.blue.toString()
         }) + ")")
     }
@@ -59,7 +59,7 @@ PanelFrame {
 
         Rectangle {
             anchors.fill: parent
-            color: theme.light ? "#dce5e1" : "#1c2a30"
+            color: theme.colors.panelInset
             radius: theme.metrics.radiusMedium
         }
 
@@ -136,8 +136,8 @@ PanelFrame {
             width: Math.min(parent.width - 80, 460)
             height: 82
             radius: theme.metrics.radiusMedium
-            color: theme.background
-            border.color: theme.colors.selection
+            color: theme.colors.panelRaised
+            border.color: theme.colors.rule
             Column {
                 anchors.centerIn: parent
                 spacing: theme.metrics.spaceXs
@@ -163,44 +163,13 @@ PanelFrame {
             width: Math.min(parent.width - 80, 460)
             height: 82
             radius: theme.metrics.radiusMedium
-            color: theme.background
-            border.color: theme.colors.selection
+            color: theme.colors.panelRaised
+            border.color: theme.colors.rule
             Column {
                 anchors.centerIn: parent
                 spacing: theme.metrics.spaceXs
                 Label { anchors.horizontalCenter: parent.horizontalCenter; text: root.pageStatus; color: theme.foreground; font.pixelSize: Math.round(13 * theme.textSize / 10); font.bold: true }
-                Label { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("OpenFreeMap · caricamento dati cartografici"); color: theme.colors.muted; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-            }
-        }
-
-        RowLayout {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.margins: theme.metrics.spaceMd
-            spacing: theme.metrics.spaceSm
-            Rectangle {
-                radius: theme.metrics.radiusSmall
-                color: theme.background
-                opacity: 0.9
-                Layout.preferredWidth: mapBadge.implicitWidth + theme.metrics.spaceLg
-                Layout.preferredHeight: theme.metrics.controlHeightSmall
-                Label {
-                    id: mapBadge
-                    anchors.centerIn: parent
-                    text: backend.previewMode ? qsTr("MAPPA LIVE · OVERLAY DEMO") : qsTr("MAPPA LIVE · BRAȘOV")
-                    color: theme.foreground
-                    font.pixelSize: Math.round(11 * theme.textSize / 10)
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.5
-                }
-            }
-            Label {
-                text: backend.previewMode ? qsTr("SIMULAZIONE · voli fittizi") : backend.flightsStatus
-                color: theme.foreground
-                font.pixelSize: Math.round(11 * theme.textSize / 10)
-                opacity: 0.9
-                style: Text.Outline
-                styleColor: theme.background
+                Label { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("OpenFreeMap, caricamento della mappa"); color: theme.colors.muted; font.pixelSize: Math.round(11 * theme.textSize / 10) }
             }
         }
 
@@ -210,12 +179,12 @@ PanelFrame {
             anchors.margins: theme.metrics.spaceMd
             spacing: theme.metrics.spaceXs
             MapLayerButton {
-                text: qsTr("METEO")
+                text: qsTr("Meteo")
                 active: root.weatherOn
                 onClicked: { root.weatherOn = !root.weatherOn; root.syncMap() }
             }
             MapLayerButton {
-                text: qsTr("VOLI")
+                text: qsTr("Voli")
                 active: root.flightsOn
                 onClicked: { root.flightsOn = !root.flightsOn; root.syncMap() }
             }
@@ -224,14 +193,14 @@ PanelFrame {
         Rectangle {
             anchors.left: parent.left
             anchors.top: parent.top
-            anchors.topMargin: 54
+            anchors.topMargin: theme.metrics.spaceMd
             anchors.leftMargin: theme.metrics.spaceMd
             visible: root.flightDetailsVisible
             width: Math.min(parent.width - 24, 320)
             height: 282
             radius: theme.metrics.radiusMedium
-            color: theme.background
-            border.color: theme.colors.selection
+            color: theme.colors.panelRaised
+            border.color: theme.colors.rule
             opacity: 0.96
             ColumnLayout {
                 anchors.fill: parent
@@ -242,9 +211,9 @@ PanelFrame {
                     Label {
                         Layout.fillWidth: true
                         text: root.selectedFlight.callsign && root.selectedFlight.callsign !== root.selectedFlight.hex
-                            ? root.selectedFlight.callsign + " · " + root.selectedFlight.hex
+                            ? root.selectedFlight.callsign + ", " + root.selectedFlight.hex
                             : (root.selectedFlight.hex || qsTr("Velivolo"))
-                        color: theme.accent
+                        color: theme.foreground
                         font.pixelSize: Math.round(13 * theme.textSize / 10)
                         font.bold: true
                         elide: Text.ElideRight
@@ -261,7 +230,7 @@ PanelFrame {
                         ToolTip.text: qsTr("Chiudi dettagli volo")
                         background: Rectangle {
                             radius: theme.metrics.radiusSmall
-                            color: closeFlightButton.hovered || closeFlightButton.activeFocus ? theme.colors.selection : "transparent"
+                            color: closeFlightButton.hovered || closeFlightButton.activeFocus ? theme.colors.panel : "transparent"
                             border.color: closeFlightButton.activeFocus ? theme.accent : "transparent"
                             border.width: closeFlightButton.activeFocus ? 2 : 0
                         }
@@ -270,32 +239,32 @@ PanelFrame {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Tipo: %1 · Registrazione: %2").arg(root.selectedFlight.model || qsTr("non disponibile"), root.selectedFlight.registration || qsTr("non disponibile"))
+                    text: qsTr("Tipo: %1, registrazione: %2").arg(root.selectedFlight.model || qsTr("non disponibile"), root.selectedFlight.registration || qsTr("non disponibile"))
                     color: theme.foreground
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
                     elide: Text.ElideRight
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Quota barometrica: %1 · geometrica: %2").arg(root.selectedFlight.altitudeText || "—", root.selectedFlight.geometricAltitudeText || "—")
+                    text: qsTr("Quota barometrica: %1, geometrica: %2").arg(root.selectedFlight.altitudeText || "—", root.selectedFlight.geometricAltitudeText || "—")
                     color: theme.foreground
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Velocità: %1 · rotta: %2").arg(root.selectedFlight.speedText || "—", root.selectedFlight.trackText || "—")
+                    text: qsTr("Velocità: %1, rotta: %2").arg(root.selectedFlight.speedText || "—", root.selectedFlight.trackText || "—")
                     color: theme.foreground
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Categoria: %1 · Squawk: %2").arg(root.selectedFlight.category || qsTr("N/D"), root.selectedFlight.squawk || qsTr("N/D"))
+                    text: qsTr("Categoria: %1, squawk: %2").arg(root.selectedFlight.category || qsTr("N/D"), root.selectedFlight.squawk || qsTr("N/D"))
                     color: theme.foreground
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Emergenza: %1 · Ultima posizione: %2").arg(root.selectedFlight.emergency || qsTr("N/D"), root.selectedFlight.seenText || "—")
+                    text: qsTr("Emergenza: %1, ultima posizione: %2").arg(root.selectedFlight.emergency || qsTr("N/D"), root.selectedFlight.seenText || "—")
                     color: theme.foreground
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
                 }
@@ -333,15 +302,15 @@ PanelFrame {
             width: legend.implicitWidth + theme.metrics.spaceLg
             height: theme.metrics.controlHeightSmall
             radius: theme.metrics.radiusSmall
-            color: theme.background
+            color: theme.colors.panelRaised
             opacity: 0.9
             visible: backend.previewMode
             RowLayout {
                 id: legend
                 anchors.centerIn: parent
                 spacing: theme.metrics.spaceMd
-                Label { text: qsTr("NUVOLE"); color: theme.foreground; font.pixelSize: Math.round(10 * theme.textSize / 10) }
-                Label { text: qsTr("VOLI DEMO"); color: theme.accent; font.pixelSize: Math.round(10 * theme.textSize / 10) }
+                Label { text: qsTr("Nuvole"); color: theme.foreground; font.pixelSize: Math.round(11 * theme.textSize / 10) }
+                Label { text: qsTr("Voli demo"); color: theme.accent; font.pixelSize: Math.round(11 * theme.textSize / 10) }
             }
         }
 
@@ -349,12 +318,12 @@ PanelFrame {
             anchors.left: parent.left
             anchors.bottom: parent.bottom
             anchors.leftMargin: theme.metrics.spaceMd
-            anchors.bottomMargin: 43
+            anchors.bottomMargin: theme.metrics.spaceMd
             visible: !backend.previewMode
             width: Math.min(weatherStatusLabel.implicitWidth + 18, parent.width - 24)
-            height: 25
+            height: theme.metrics.statusLineHeight
             radius: theme.metrics.radiusSmall
-            color: theme.background
+            color: theme.colors.panelRaised
             opacity: 0.9
             Label {
                 id: weatherStatusLabel

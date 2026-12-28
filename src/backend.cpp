@@ -1,9 +1,11 @@
 #include "backend.h"
 
 #include <QDateTime>
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
+#include <QImageReader>
 #include <QTimeZone>
 #include <QTimer>
 #include <QFile>
@@ -15,6 +17,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -69,13 +72,16 @@ QVariantList parseFeed(const QByteArray &body, const QString &source, const QUrl
     };
     const auto imageFromHtml = [&secureResolvedUrl](const QString &html) {
         static const QRegularExpression imageSource(
-            QStringLiteral("<(?:img|source)\\b[^>]*?\\b(?:src|data-src|data-original|srcset)\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]"),
+            QStringLiteral("<(?:img|source)\\b[^>]*?\\b(?:src|data-src|data-lazy-src|data-original|data-image-src|srcset|data-srcset|data-lazy-srcset)\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]"),
             QRegularExpression::CaseInsensitiveOption);
         const auto match = imageSource.match(html);
         if (!match.hasMatch()) return QString();
         QString candidate = match.captured(1).trimmed();
         if (candidate.contains(QLatin1Char(',')))
             candidate = candidate.section(QLatin1Char(','), 0, 0).section(QLatin1Char(' '), 0, 0);
+        candidate.replace(QStringLiteral("&amp;"), QStringLiteral("&"), Qt::CaseInsensitive);
+        candidate.replace(QStringLiteral("&#38;"), QStringLiteral("&"), Qt::CaseInsensitive);
+        candidate.replace(QStringLiteral("&#x26;"), QStringLiteral("&"), Qt::CaseInsensitive);
         return secureResolvedUrl(candidate);
     };
     while (!xml.atEnd()) {
@@ -306,8 +312,8 @@ Backend::Backend(bool previewMode, QObject *parent)
                 {QStringLiteral("weatherAvailable"), true},
             });
         }
-        m_weatherStatus = QStringLiteral("METEO DEMO");
-        m_weatherUpdatedAt = QStringLiteral("DEMO");
+        m_weatherStatus = QStringLiteral("Meteo in anteprima");
+        m_weatherUpdatedAt = QStringLiteral("anteprima");
         const QList<double> samplePrices{44188.85, 1405.33, 72.61, 118.42, 245.67, 418.23, 319.90};
         const QList<double> sampleChanges{4.43, 3.70, -0.82, 2.15, 0.62, -0.31, 1.24};
         for (qsizetype index = 0; index < marketAssets.size(); ++index) {
@@ -324,8 +330,8 @@ Backend::Backend(bool previewMode, QObject *parent)
                 {QStringLiteral("updatedAt"), QStringLiteral("DEMO")},
             });
         }
-        m_marketStatus = QStringLiteral("CRYPTO DEMO");
-        m_stockStatus = QStringLiteral("AZIONI DEMO · USD/EUR DEMO");
+        m_marketStatus = QStringLiteral("Cripto in anteprima");
+        m_stockStatus = QStringLiteral("Azioni e cambio in anteprima");
     }
     refreshClocks();
     auto *clock = new QTimer(this);
@@ -359,13 +365,36 @@ Backend::Backend(bool previewMode, QObject *parent)
         m_stockStatus = QStringLiteral("Azioni offline · rete disabilitata");
     }
 
-    m_codexFile = QDir::homePath() + QStringLiteral("/.local/state/omarchy/agents/usage/codex.json");
+    const QString stateHome = qEnvironmentVariable("XDG_STATE_HOME",
+                                                    QDir::homePath() + QStringLiteral("/.local/state"));
+    m_codexFile = QDir(stateHome).filePath(QStringLiteral("omarchy/agents/usage/codex.json"));
     m_codexDebounce.setSingleShot(true);
     m_codexDebounce.setInterval(100);
     connect(&m_codexWatcher, &QFileSystemWatcher::fileChanged, this, [this] { m_codexDebounce.start(); });
     connect(&m_codexWatcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_codexDebounce.start(); });
-    connect(&m_codexDebounce, &QTimer::timeout, this, &Backend::refreshCodex);
-    refreshCodex();
+    connect(&m_codexDebounce, &QTimer::timeout, this, &Backend::readCodexRecord);
+    connect(&m_codexUpdater, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
+        m_codexRefreshing = false;
+        readCodexRecord();
+        if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
+            m_codexStale = true;
+            m_codexStatus = m_codexUpdatedAt.isEmpty()
+                ? QStringLiteral("Aggiornamento Codex non riuscito")
+                : QStringLiteral("Aggiornamento non riuscito · ultimo dato %1").arg(m_codexUpdatedAt);
+        }
+        emit codexChanged();
+    });
+    connect(&m_codexUpdater, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        m_codexRefreshing = false;
+        readCodexRecord();
+        m_codexStale = true;
+        m_codexStatus = m_codexUpdatedAt.isEmpty()
+            ? QStringLiteral("Comando Omarchy agenti non disponibile")
+            : QStringLiteral("Aggiornamento non disponibile · ultimo dato %1").arg(m_codexUpdatedAt);
+        emit codexChanged();
+    });
+    updateCodex(false);
 
     m_webcamFile = QDir::homePath() + QStringLiteral("/.config/omarchy-control-room/webcams.json");
     m_webcamDebounce.setSingleShot(true);
@@ -397,14 +426,14 @@ Backend::Backend(bool previewMode, QObject *parent)
         m_navidromeNowPlaying = {QVariantMap{{QStringLiteral("title"), QStringLiteral("Brano dimostrativo")},
                                              {QStringLiteral("artist"), QStringLiteral("Artista")},
                                              {QStringLiteral("album"), QStringLiteral("Album")},
-                                             {QStringLiteral("playerName"), QStringLiteral("Telefono · demo")},
+                                             {QStringLiteral("playerName"), QStringLiteral("Telefono, demo")},
                                              {QStringLiteral("minutesAgo"), 1}}};
-        m_navidromeHistoryStatus = QStringLiteral("CRONOLOGIA DEMO");
-        m_navidromePlaybackStatus = QStringLiteral("RIPRODUZIONE DEMO");
+        m_navidromeHistoryStatus = QStringLiteral("Cronologia in anteprima");
+        m_navidromePlaybackStatus = QStringLiteral("Riproduzione in anteprima");
         m_navidromeHistoryStale = false;
         m_navidromePlaybackStale = false;
-        m_navidromeHistoryUpdatedAt = QStringLiteral("DEMO");
-        m_navidromePlaybackUpdatedAt = QStringLiteral("DEMO");
+        m_navidromeHistoryUpdatedAt = QStringLiteral("anteprima");
+        m_navidromePlaybackUpdatedAt = QStringLiteral("anteprima");
     } else {
         m_navidromeHistoryTimer.setInterval(15 * 60 * 1000);
         connect(&m_navidromeHistoryTimer, &QTimer::timeout, this, &Backend::refreshNavidromeHistory);
@@ -1137,6 +1166,89 @@ void Backend::openArticle(const QString &url) const {
         QDesktopServices::openUrl(target);
 }
 
+QVariantMap Backend::newsImageSources() const {
+    QVariantMap result;
+    for (auto it = m_newsImageSources.cbegin(); it != m_newsImageSources.cend(); ++it)
+        result.insert(it.key(), it.value());
+    return result;
+}
+
+QVariantMap Backend::newsImageFailures() const {
+    QVariantMap result;
+    for (const QString &url : m_newsImageFailures)
+        result.insert(url, true);
+    return result;
+}
+
+void Backend::requestNewsImage(const QString &imageUrl, const QString &articleUrl) {
+    if (!m_networkEnabled || m_previewMode || imageUrl.isEmpty()
+        || m_newsImageSources.contains(imageUrl) || m_newsImageFailures.contains(imageUrl)
+        || m_newsImageReplies.contains(imageUrl)) return;
+
+    const QUrl url(imageUrl);
+    if (!url.isValid() || url.scheme() != QStringLiteral("https") || url.host().isEmpty()) {
+        m_newsImageFailures.insert(imageUrl);
+        emit newsImagesChanged();
+        return;
+    }
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OmarchyControlRoom/0.1.0 (personal desktop app)"));
+    const QUrl referer(articleUrl);
+    if (referer.isValid() && referer.scheme() == QStringLiteral("https"))
+        request.setRawHeader(QByteArrayLiteral("Referer"), referer.toEncoded());
+    request.setTransferTimeout(10000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = m_network.get(request);
+    m_newsImageReplies.insert(imageUrl, reply);
+    connect(reply, &QNetworkReply::downloadProgress, this, [reply](qint64 received, qint64) {
+        if (received > 8 * 1024 * 1024) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, imageUrl] {
+        bool loaded = false;
+        if (reply->error() == QNetworkReply::NoError) {
+            const QByteArray bytes = reply->readAll();
+            if (!bytes.isEmpty() && bytes.size() <= 8 * 1024 * 1024) {
+                QBuffer input;
+                input.setData(bytes);
+                input.open(QIODevice::ReadOnly);
+                QImageReader reader(&input);
+                reader.setAutoTransform(true);
+                const QSize sourceSize = reader.size();
+                const qint64 pixelCount = static_cast<qint64>(sourceSize.width()) * sourceSize.height();
+                if (sourceSize.isValid() && pixelCount > 0 && pixelCount <= 16'000'000) {
+                    reader.setScaledSize(sourceSize.scaled(QSize(352, 352), Qt::KeepAspectRatio));
+                    QImage image = reader.read();
+                    if (!image.isNull()) {
+                        constexpr int thumbnailSize = 176;
+                        const int cropSize = qMin(image.width(), image.height());
+                        const QRect crop((image.width() - cropSize) / 2,
+                                         (image.height() - cropSize) / 2,
+                                         cropSize, cropSize);
+                        const QImage thumbnail = image.copy(crop).scaled(QSize(thumbnailSize, thumbnailSize),
+                                                                         Qt::IgnoreAspectRatio,
+                                                                         Qt::SmoothTransformation);
+                        QByteArray encoded;
+                        QBuffer output(&encoded);
+                        output.open(QIODevice::WriteOnly);
+                        if (thumbnail.save(&output, "JPEG", 78)) {
+                            m_newsImageSources.insert(imageUrl,
+                                QStringLiteral("data:image/jpeg;base64,")
+                                    + QString::fromLatin1(encoded.toBase64()));
+                            m_newsImageFailures.remove(imageUrl);
+                            loaded = true;
+                        }
+                    }
+                }
+            }
+        }
+        m_newsImageReplies.remove(imageUrl);
+        if (!loaded) m_newsImageFailures.insert(imageUrl);
+        reply->deleteLater();
+        emit newsImagesChanged();
+    });
+}
+
 void Backend::refreshNews() {
     if (!m_networkEnabled || m_previewMode) return;
     const QList<FeedSource> feeds = configuredFeeds();
@@ -1148,6 +1260,7 @@ void Backend::refreshNews() {
     m_newsPending = feeds.size();
     m_newsHadError = false;
     m_newsHadSuccess = false;
+    m_newsImageFailures.clear();
     m_newsFeedStatuses.clear();
     const QString requestTime = QTime::currentTime().toString(QStringLiteral("HH:mm"));
     for (const FeedSource &feed : feeds) {
@@ -1242,6 +1355,41 @@ void Backend::refreshNews() {
 }
 
 void Backend::refreshCodex() {
+    updateCodex(true);
+}
+
+void Backend::updateCodex(bool force) {
+    if (m_previewMode || m_codexUpdater.state() != QProcess::NotRunning) return;
+    readCodexRecord();
+    if (!m_networkEnabled) {
+        m_codexStale = true;
+        m_codexStatus = m_codexUpdatedAt.isEmpty()
+            ? QStringLiteral("Codex offline · rete disabilitata")
+            : QStringLiteral("Codex offline · ultimo dato %1").arg(m_codexUpdatedAt);
+        emit codexChanged();
+        return;
+    }
+
+    const QString updater = QStandardPaths::findExecutable(QStringLiteral("omarchy-agent-usage-update"));
+    if (updater.isEmpty()) {
+        m_codexStale = true;
+        m_codexStatus = m_codexUpdatedAt.isEmpty()
+            ? QStringLiteral("Comando Omarchy agenti non disponibile")
+            : QStringLiteral("Aggiornamento non disponibile · ultimo dato %1").arg(m_codexUpdatedAt);
+        emit codexChanged();
+        return;
+    }
+
+    m_codexRefreshing = true;
+    m_codexStatus = QStringLiteral("Aggiornamento consumi Codex…");
+    emit codexChanged();
+    QStringList arguments;
+    if (force) arguments.append(QStringLiteral("--force"));
+    arguments.append(QStringLiteral("codex"));
+    m_codexUpdater.start(updater, arguments);
+}
+
+void Backend::readCodexRecord() {
     const QStringList watched = m_codexWatcher.files() + m_codexWatcher.directories();
     if (!watched.isEmpty()) m_codexWatcher.removePaths(watched);
 
@@ -1282,7 +1430,8 @@ void Backend::refreshCodex() {
         const QString label = limit.value(QStringLiteral("label")).toString();
         if (label.isEmpty()) continue;
         const QJsonValue percent = limit.value(QStringLiteral("percent"));
-        const double percentValue = percent.isDouble() && percent.toDouble() >= 0.0 ? percent.toDouble() : -1.0;
+        const double percentValue = percent.isDouble() && percent.toDouble() >= 0.0
+            ? qBound(0.0, percent.toDouble() * 100.0, 100.0) : -1.0;
         limits.append(QVariantMap{{QStringLiteral("label"), label},
                                   {QStringLiteral("percent"), percentValue},
                                   {QStringLiteral("resetsAt"), limit.value(QStringLiteral("resetsAt")).toString()}});
@@ -1312,7 +1461,8 @@ void Backend::refreshCodex() {
             ? QStringLiteral("HH:mm") : QStringLiteral("dd/MM HH:mm");
         m_codexUpdatedAt = fetchedTime.toString(format);
     } else {
-        m_codexUpdatedAt.clear();
+        const QDateTime recordTime = QFileInfo(m_codexFile).lastModified().toLocalTime();
+        m_codexUpdatedAt = recordTime.isValid() ? recordTime.toString(QStringLiteral("dd/MM HH:mm")) : QString();
     }
     m_codexStale = record.value(QStringLiteral("limitsStale")).toBool(true)
         || !record.value(QStringLiteral("ready")).toBool() || m_codexLimits.isEmpty();

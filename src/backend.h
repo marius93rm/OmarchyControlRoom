@@ -7,6 +7,9 @@
 #include <QSet>
 #include <QFileSystemWatcher>
 #include <QTimer>
+#include <QProcess>
+
+class QNetworkReply;
 
 class Backend : public QObject {
     Q_OBJECT
@@ -24,6 +27,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList flights READ flights NOTIFY flightsChanged)
     Q_PROPERTY(QString flightsStatus READ flightsStatus NOTIFY flightsChanged)
     Q_PROPERTY(QVariantList newsItems READ newsItems NOTIFY newsChanged)
+    Q_PROPERTY(QVariantMap newsImageSources READ newsImageSources NOTIFY newsImagesChanged)
+    Q_PROPERTY(QVariantMap newsImageFailures READ newsImageFailures NOTIFY newsImagesChanged)
     Q_PROPERTY(QVariantList newsFeedStatuses READ newsFeedStatuses NOTIFY newsChanged)
     Q_PROPERTY(QString newsStatus READ newsStatus NOTIFY newsChanged)
     Q_PROPERTY(QVariantList markets READ markets NOTIFY marketsChanged)
@@ -41,6 +46,7 @@ class Backend : public QObject {
     Q_PROPERTY(int codexTodayPrompts READ codexTodayPrompts NOTIFY codexChanged)
     Q_PROPERTY(qlonglong codexTodayTokens READ codexTodayTokens NOTIFY codexChanged)
     Q_PROPERTY(int codexTodaySessions READ codexTodaySessions NOTIFY codexChanged)
+    Q_PROPERTY(bool codexRefreshing READ codexRefreshing NOTIFY codexChanged)
 
 public:
     explicit Backend(bool previewMode, QObject *parent = nullptr);
@@ -59,6 +65,8 @@ public:
     QVariantList flights() const { return m_flights; }
     QString flightsStatus() const { return m_flightsStatus; }
     QVariantList newsItems() const { return m_newsItems; }
+    QVariantMap newsImageSources() const;
+    QVariantMap newsImageFailures() const;
     QVariantList newsFeedStatuses() const { return m_newsFeedStatuses; }
     QString newsStatus() const { return m_newsStatus; }
     QVariantList markets() const;
@@ -76,12 +84,14 @@ public:
     int codexTodayPrompts() const { return m_codexTodayPrompts; }
     qlonglong codexTodayTokens() const { return m_codexTodayTokens; }
     int codexTodaySessions() const { return m_codexTodaySessions; }
+    bool codexRefreshing() const { return m_codexRefreshing; }
 
     Q_INVOKABLE void toggleAudio();
     Q_INVOKABLE void refreshClocks();
     Q_INVOKABLE void refreshWeather();
     Q_INVOKABLE void openArticle(const QString &url) const;
     Q_INVOKABLE void refreshNews();
+    Q_INVOKABLE void requestNewsImage(const QString &imageUrl, const QString &articleUrl);
     Q_INVOKABLE void refreshCodex();
     Q_INVOKABLE void refreshMarkets();
     Q_INVOKABLE void refreshWebcams();
@@ -96,6 +106,7 @@ signals:
     void clocksChanged();
     void weatherGridChanged();
     void newsChanged();
+    void newsImagesChanged();
     void marketsChanged();
     void webcamsChanged();
     void webcamSelected(const QString &url, const QString &name, const QString &sourceType);
@@ -109,6 +120,8 @@ private:
     void finishStockRequest(bool success);
     void publishMarketState();
     void readNavidromeConfig();
+    void updateCodex(bool force);
+    void readCodexRecord();
 
     bool m_previewMode = false;
     bool m_networkEnabled = true;
@@ -147,6 +160,9 @@ private:
     QHash<QString, QString> m_stockQuoteTimes;
     QString m_usdToEurUpdatedAt;
     QHash<QString, QVariantMap> m_newsByLink;
+    QHash<QString, QString> m_newsImageSources;
+    QSet<QString> m_newsImageFailures;
+    QHash<QString, QNetworkReply *> m_newsImageReplies;
     QString m_newsStatus = QStringLiteral("Fonti RSS in attesa");
     int m_newsPending = 0;
     bool m_newsHadError = false;
@@ -162,6 +178,8 @@ private:
     qlonglong m_codexTodayTokens = -1;
     int m_codexTodaySessions = -1;
     QString m_codexUpdatedAt;
+    QProcess m_codexUpdater;
+    bool m_codexRefreshing = false;
     QFileSystemWatcher m_webcamWatcher;
     QTimer m_webcamDebounce;
     QString m_webcamFile;

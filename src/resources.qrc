@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="PanelFrame.qml">PanelFrame.qml</file>
+        <file alias="PanelSurface.qml">PanelSurface.qml</file>
         <file alias="MetricCell.qml">MetricCell.qml</file>
         <file alias="SegmentedSelector.qml">SegmentedSelector.qml</file>
         <file alias="MapPreview.qml">MapPreview.qml</file>

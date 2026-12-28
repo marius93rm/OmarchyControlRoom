@@ -21,7 +21,7 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        spacing: theme.metrics.spaceMicro
+        spacing: theme.metrics.spaceHairline
 
         Repeater {
             id: segments
@@ -36,8 +36,8 @@ Item {
                 Layout.fillHeight: true
                 Layout.preferredHeight: root.height || root.implicitHeight
                 radius: theme.metrics.radiusSmall
-                color: selected ? theme.accent : theme.colors.selection
-                border.color: activeFocus ? theme.foreground : selected ? theme.accent : theme.colors.selection
+                color: selected ? theme.accent : theme.colors.panelRaised
+                border.color: activeFocus ? theme.accent : selected ? theme.accent : theme.colors.rule
                 border.width: activeFocus ? 2 : 1
                 activeFocusOnTab: selected
 
@@ -55,7 +55,7 @@ Item {
                     anchors.margins: theme.metrics.spaceXs
                     text: segment.modelData
                     color: segment.selected ? theme.accentForeground : theme.foreground
-                    font.pixelSize: Math.round(10 * theme.textSize / 10)
+                    font.pixelSize: Math.round(11 * theme.textSize / 10)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight

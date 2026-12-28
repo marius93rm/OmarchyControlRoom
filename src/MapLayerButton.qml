@@ -14,20 +14,19 @@ Button {
     Accessible.description: active ? qsTr("Livello attivo") : qsTr("Livello inattivo")
     Accessible.checkable: true
     Accessible.checked: active
-    padding: 4
+    padding: theme.metrics.spaceXs
     Material.roundedScale: theme.radius
     background: Rectangle {
         radius: theme.metrics.radiusSmall
-        color: control.active ? theme.accent : theme.background
-        opacity: control.active ? 0.96 : 0.88
-        border.color: control.activeFocus ? theme.foreground : control.active ? theme.accent : theme.colors.selection
+        color: control.active ? theme.accent : theme.colors.panelRaised
+        border.color: control.activeFocus ? theme.accent : control.active ? theme.accent : theme.colors.rule
         border.width: control.activeFocus ? 2 : 1
     }
     contentItem: Label {
         text: control.text
         color: control.active ? theme.accentForeground : theme.foreground
-        font.pixelSize: Math.round(10 * theme.textSize / 10)
-        font.bold: true
+        font.pixelSize: Math.round(11 * theme.textSize / 10)
+        font.weight: Font.Medium
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }

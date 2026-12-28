@@ -15,11 +15,11 @@ Item {
     readonly property string sourceUrl: webcamActive
         ? webcamSourceType === "hls" ? "qrc:/player/hls.html?url=" + encodeURIComponent(webcamUrl) : webcamUrl
         : channelUrl(channel)
-    readonly property string status: backend.previewMode ? qsTr("ANTEPRIMA")
-        : pageFailed ? (webcamActive ? qsTr("WEBCAM NON DISPONIBILE") : qsTr("PAGINA NON DISPONIBILE"))
-        : pageLoading ? (webcamActive ? qsTr("CARICAMENTO WEBCAM") : qsTr("CARICAMENTO PLAYER"))
-        : webcamActive ? qsTr("WEBCAM · %1").arg(webcamName)
-        : qsTr("PLAYER UFFICIALE · PLAY/COOKIE POSSIBILE")
+    readonly property string status: backend.previewMode ? qsTr("Anteprima")
+        : pageFailed ? (webcamActive ? qsTr("Webcam non disponibile") : qsTr("Pagina non disponibile"))
+        : pageLoading ? (webcamActive ? qsTr("Caricamento webcam") : qsTr("Caricamento player"))
+        : webcamActive ? qsTr("Webcam %1").arg(webcamName)
+        : qsTr("Player ufficiale, clic necessario per avviare")
 
     function channelUrl(name) {
         if (name === "Rai News 24") return "https://www.raiplay.it/dirette/rainews24"
@@ -99,8 +99,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: theme.background
-        border.color: theme.colors.selection
+        color: theme.colors.panelInset
+        border.color: theme.colors.rule
         radius: theme.metrics.radiusSmall
         clip: true
 
@@ -119,7 +119,7 @@ Item {
                 anchors.fill: parent
                 url: root.sourceUrl
                 audioMuted: backend.audioMuted
-                backgroundColor: "#070b10"
+                backgroundColor: theme.colors.panelInset.toString()
                 settings.playbackRequiresUserGesture: false
                 settings.javascriptCanOpenWindows: false
                 settings.fullScreenSupportEnabled: false
@@ -159,8 +159,8 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            height: 24
-            color: theme.background
+            height: theme.metrics.statusLineHeight
+            color: theme.colors.panelRaised
             opacity: 0.88
             visible: !backend.previewMode && (root.webcamActive || root.pageLoading || root.pageFailed)
             Label {
@@ -169,11 +169,11 @@ Item {
                 anchors.rightMargin: theme.metrics.spaceSm
                 verticalAlignment: Text.AlignVCenter
                 text: root.pageFailed
-                    ? (root.webcamActive ? qsTr("Webcam non disponibile · controlla la fonte") : qsTr("Pagina non disponibile · controlla la connessione"))
+                    ? (root.webcamActive ? qsTr("Webcam non disponibile, controlla la fonte") : qsTr("Pagina non disponibile, controlla la connessione"))
                     : root.webcamActive ? root.webcamName
                     : root.pageLoading ? qsTr("Caricamento della pagina ufficiale…") : ""
                 color: root.pageFailed ? theme.colors.red : theme.foreground
-                font.pixelSize: Math.round(9 * theme.textSize / 10)
+                font.pixelSize: Math.round(11 * theme.textSize / 10)
                 elide: Text.ElideRight
             }
         }
@@ -182,8 +182,8 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 25
-            color: theme.background
+            height: theme.metrics.statusLineHeight
+            color: theme.colors.panelRaised
             opacity: 0.88
             visible: !backend.previewMode && !root.pageLoading
             Label {
@@ -191,15 +191,15 @@ Item {
                 anchors.leftMargin: theme.metrics.spaceSm
                 anchors.rightMargin: theme.metrics.controlHeight + theme.metrics.spaceXs
                 verticalAlignment: Text.AlignVCenter
-                text: root.webcamActive ? qsTr("Webcam · fonte configurata") : qsTr("Player ufficiale · cookie o avvio potrebbero richiedere un clic")
+                text: root.webcamActive ? qsTr("Webcam configurata") : qsTr("Player ufficiale, clic necessario per avviare")
                 color: theme.colors.muted
-                font.pixelSize: Math.round(9 * theme.textSize / 10)
+                font.pixelSize: Math.round(11 * theme.textSize / 10)
                 elide: Text.ElideRight
             }
             ToolButton {
                 id: openSourceButton
                 anchors.right: parent.right
-                anchors.rightMargin: 2
+                anchors.rightMargin: theme.metrics.spaceXs
                 anchors.verticalCenter: parent.verticalCenter
                 width: theme.metrics.controlHeight
                 height: theme.metrics.controlHeightCompact
@@ -212,7 +212,7 @@ Item {
                 ToolTip.text: qsTr("Apri la diretta nel browser")
                 background: Rectangle {
                     radius: theme.metrics.radiusSmall
-                    color: openSourceButton.hovered || openSourceButton.activeFocus ? theme.colors.selection : "transparent"
+                    color: openSourceButton.hovered || openSourceButton.activeFocus ? theme.colors.panel : "transparent"
                     border.color: openSourceButton.activeFocus ? theme.accent : "transparent"
                     border.width: openSourceButton.activeFocus ? 2 : 0
                 }
@@ -262,56 +262,33 @@ Item {
         Rectangle {
             anchors.fill: parent
             visible: backend.previewMode || !backend.networkEnabled || playerLoader.status === Loader.Error
-            color: "#080d13"
-            Canvas {
-                anchors.fill: parent
-                opacity: 0.17
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = theme.accent
-                    ctx.lineWidth = 1
-                    for (let y = height * 0.16; y < height; y += 30) {
-                        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
-                    }
-                }
-            }
+            color: theme.colors.panelInset
             Column {
                 anchors.centerIn: parent
                 width: parent.width - theme.metrics.spaceLg
                 spacing: theme.metrics.spaceSm
                 Label {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: backend.previewMode ? qsTr("ANTEPRIMA · ") + root.channel.toUpperCase() : qsTr("PLAYER TV NON DISPONIBILE")
-                    color: theme.accent
+                    text: backend.previewMode ? "" : qsTr("Player TV non disponibile")
+                    visible: text.length > 0
+                    color: theme.colors.muted
                     font.pixelSize: Math.round(11 * theme.textSize / 10)
-                    font.bold: true
-                    font.letterSpacing: 1.1
+                    font.weight: Font.Medium
                 }
                 Label {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("DIRETTA IN ANTEPRIMA")
+                    text: qsTr("Dati dimostrativi")
                     color: theme.foreground
-                    font.pixelSize: Math.round(18 * theme.textSize / 10)
+                    font.pixelSize: Math.round(17 * theme.textSize / 10)
                     font.weight: Font.DemiBold
                 }
                 Label {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: backend.previewMode ? qsTr("Dati dimostrativi · diretta non riprodotta") : qsTr("La rete è disabilitata per questa sessione.")
+                    text: backend.previewMode ? qsTr("Il flusso non viene riprodotto in anteprima") : qsTr("La rete è disabilitata per questa sessione.")
                     color: theme.colors.muted
-                    font.pixelSize: Math.round(9 * theme.textSize / 10)
+                    font.pixelSize: Math.round(11 * theme.textSize / 10)
                     wrapMode: Text.WordWrap
                 }
-            }
-            Rectangle {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.margins: theme.metrics.spaceSm
-                radius: theme.metrics.spaceMicro
-                color: theme.colors.red
-                width: 42
-                height: 18
-                Label { anchors.centerIn: parent; text: qsTr("DEMO"); color: theme.background; font.pixelSize: Math.round(9 * theme.textSize / 10); font.bold: true }
             }
         }
     }

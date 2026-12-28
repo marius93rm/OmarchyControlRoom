@@ -6,11 +6,11 @@ ColumnLayout {
     id: root
     property string label: ""
     property string value: "—"
-    property int labelSize: 10
-    property int valueSize: 13
+    property int labelSize: 11
+    property int valueSize: 14
     property bool emphasized: false
 
-    spacing: theme.metrics.spaceMicro
+    spacing: theme.metrics.spaceXs
 
     Label {
         Layout.fillWidth: true

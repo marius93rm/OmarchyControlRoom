@@ -42,6 +42,14 @@ double luminance(const QColor &c) {
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
 }
 
+QColor blend(const QColor &base, const QColor &ink, double amount) {
+    const double inverse = 1.0 - amount;
+    return QColor::fromRgbF(base.redF() * inverse + ink.redF() * amount,
+                            base.greenF() * inverse + ink.greenF() * amount,
+                            base.blueF() * inverse + ink.blueF() * amount,
+                            base.alphaF() * inverse + ink.alphaF() * amount);
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
@@ -193,21 +201,28 @@ QVariantMap Theme::colors() const {
         colors.insert(it.key(), it.value());
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
         colors.insert(it.key(), it.value());
+    const QColor background = color("background");
+    const QColor foreground = color("foreground");
+    colors.insert("panel", blend(background, foreground, m_light ? .025 : .065));
+    colors.insert("panelRaised", blend(background, foreground, m_light ? .045 : .11));
+    colors.insert("panelInset", background.darker(m_light ? 102 : 106));
+    colors.insert("rule", blend(background, foreground, .12));
+    colors.insert("ruleSubtle", blend(background, foreground, .075));
     return colors;
 }
 
-// Shared layout tokens: even spacing rhythm, a dense inset for the clock
-// strip, reusable control heights, and radii capped by Hyprland's live value.
+// Shared 4px spacing scale: 16px window inset, 12px panel gap and inset,
+// reusable control heights, and radii capped by Hyprland's live value.
 QVariantMap Theme::metrics() const {
     return {
-        {"spaceHairline", 1}, {"spaceMicro", 2}, {"spaceXs", 4}, {"spaceTight", 6}, {"spaceSm", 8},
-        {"spaceMd", 12}, {"spaceLg", 16}, {"spaceXl", 24},
+        {"spaceHairline", 1}, {"spaceXs", 4}, {"spaceSm", 8}, {"spaceMd", 12},
+        {"spaceLg", 16}, {"spaceXl", 24}, {"space2xl", 32},
         {"outerMargin", 16}, {"panelGap", 12}, {"panelPadding", 12},
-        {"headerHeight", 52}, {"headerMarkSize", 40}, {"panelHeaderHeight", 28},
-        {"controlHeight", 36}, {"controlHeightCompact", 28}, {"controlHeightSmall", 32},
-        {"newsRowHeight", 88}, {"newsThumbnailWidth", 88}, {"clockStripHeight", 144},
-        {"radiusSmall", std::min(m_radius, 6)}, {"radiusMedium", std::min(m_radius, 8)},
-        {"radiusLarge", std::min(m_radius, 14)}
+        {"statusLineHeight", 24},
+        {"controlHeight", 40}, {"controlHeightCompact", 32}, {"controlHeightSmall", 36},
+        {"newsRowHeight", 92}, {"newsThumbnailWidth", 92}, {"clockStripHeight", 144},
+        {"radiusSmall", std::min(m_radius, 4)}, {"radiusMedium", std::min(m_radius, 8)},
+        {"radiusLarge", std::min(m_radius, 12)}
     };
 }
 
